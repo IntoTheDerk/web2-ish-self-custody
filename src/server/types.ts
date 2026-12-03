@@ -4,6 +4,14 @@ import type { AnyWalletVault } from "../vault.js";
 
 export type ServiceWalletMode = AccountWalletMode | "service-deterministic";
 
+export type FalconWalletOptions = Readonly<{
+  deploymentId: string;
+  /** Permit client-encrypted Falcon envelopes. Defaults to false. */
+  storeVault?: boolean;
+  /** Disable new challenges and writes while preserving authenticated reads. */
+  allowWrites?: boolean;
+}>;
+
 /**
  * The shape of an emailed verification code. `symbols8` (the default) is 8
  * symbols of a 32-symbol alphabet, about 40 bits, typed `ABCD-2345`.
@@ -32,6 +40,8 @@ export const challengePurposes: readonly ChallengePurpose[] = Object.freeze([
  * persisted row immutable.
  */
 export type IdentityServiceConfig = Readonly<{
+  /** Opt in to separate registered Falcon wallets on this pinned V2 chain ID. */
+  falconWallets?: FalconWalletOptions;
   serviceProfileId: string;
   /**
    * The profile of the key that signs in, which carries its KDF parameters,
@@ -271,6 +281,7 @@ export type SecurityEventNotice = Readonly<{
 export type SecurityEventHook = (event: SecurityEventNotice) => void | Promise<void>;
 
 export type ResolvedIdentityServiceConfig = Readonly<{
+  falconWallets?: FalconWalletOptions;
   serviceProfileId: string;
   profile: DerivationProfile;
   applicationId: string;

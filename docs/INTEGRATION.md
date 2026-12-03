@@ -1,11 +1,80 @@
 # Integration
 
-This package is a generic Ed25519 deterministic-custody core plus a pluggable
-chain. Integrating it means answering three questions in order:
+For current Kalvora registrations and payments use the Falcon worker and an independently enrolled sign-in key. Existing accounts can keep their historic Ed25519 wallet, sign-in identity and recovery materials. A new Falcon address has a separate registration, balance and nonce on each deployment.
+
+## Register a Falcon wallet and make a payment
+
+Install `kalvora.js@0.0.2-alpha.1` alongside Web2ish. Select the operator's network name, trusted final block-zero hash, validator header version and TLS endpoints. Verify block zero against the pin before building transactions. The SDK's `pinNetwork` derives the chain ID. Keep the pin in trusted application configuration. This flow uses ordinary single-key wallets on the v47 registered-wallet protocol, including Coin fee-payer inputs and sponsored registration.
+
+1. Enroll and recover the full Falcon descriptor as described in [Account wallet modes](WALLET_MODES.md). Maintain the existing account and historical wallet association. Check the registry with `getSigningWallet(address)`. A successful empty lookup means unregistered. An RPC failure leaves registration unknown. On an existing registration, verify the variant and derive the full address from the registered public key using the enrolled hash.
+2. Obtain the current fee schedule, permitted instrument and next nonce from the pinned deployment. Size the final transaction with the actual Falcon variant for every signature. Include any sponsor, interface or contract fees and recipient-initialization costs. An ordinary payment can fund an unregistered address. A supported safe-send requires the recipient registered in the finalized parent state.
+3. Build the unsigned transaction with the SDK. For registration use `buildWalletRegistration({ rawPublicKey, variant, walletHash }, { nonce: 1n, feeAmountParts, feeId, grpcConfig })`. Pass the trusted context in `grpcConfig.transactionContext`. For payment use `buildCoinTXN` with the registered input address, its next nonce, reviewed outputs and applicable fees. Use `{ kind: "register" }` for the registration owner or `{ kind: "pay", inputSlot: 0 }` for the first Coin input in the example below.
+
+```ts
+import { createSigningDraft } from "kalvora.js/dist/src/sign/draft.js";
+import { serializeTransaction } from "kalvora.js/native";
+import { runFalconOperation } from "web2-ish-self-custody/chains/kalvora-falcon";
+import { prepareFalconTransaction, falconDraftProof } from "web2-ish-self-custody/chains/kalvora-intent";
+
+const draft = createSigningDraft(unsignedTransaction, { context: pinnedContext });
+const intent = prepareFalconTransaction(serializeTransaction(draft.transaction()), pinnedContext, role);
+// Host UI shows the deployment, role, full addresses, amounts, instruments,
+// fee caps/shares, nonces, timestamp, memos and safe-send setting in intent.review.
+if (!await confirmInTrustedUI(intent.review)) throw new Error("Cancelled");
+const signature = await runFalconOperation({
+  operation: "sign-transaction", wallet: { accountId, vault, unlock: { password } },
+  expected: enrolledDescriptor, intent,
+}, signal);
+draft.attach(falconDraftProof(intent, enrolledDescriptor, signature));
+// Collect and attach any other Coin input proofs before finalization.
+const signed = draft.finalize();
+// Host persists the exact serialized transaction, its hash and deployment before submitting.
+await persistPending(pinnedContext, serializeTransaction(signed), signed.base.hash);
+const receipt = await client.submitAndWait(signed, { verifyFinalizedBlock, signal });
+if (!receipt.success) throw new Error(receipt.statusName);
+// Record the matching finalized receipt, height and charged fees.
+```
+
+`confirmInTrustedUI`, `persistPending` and `verifyFinalizedBlock` are host functions. Construct the review locally. Pass the pinned context separately from the proposed transaction. The worker repeats the review, signer, context and timestamp checks. Coin amounts and fees in the review are smallest-unit decimal strings. A scaled fee share of 100,000,000 is 100%. Display every input, including any zero-amount input paying fees, and preserve full case-sensitive addresses.
+
+For a sponsored registration the owner signs first. The host can use the SDK's `draft.finalizeSponsored(sponsorSigner, sponsorNonce)` with its registered fee-paying signer after quoting the completed sponsored layout. For a sponsor held by the Web2ish worker, assemble the owner-signed registration with `base.hash` cleared and `base.feePayer` containing the sponsor's registered address, next nonce and empty signature. Prepare `{ kind: "sponsor-registration" }`, confirm its review, and invoke the same worker operation. Place the returned proof in `base.feePayer.signature` and use the SDK's `finalizeTransactionHash`. For a Coin sponsor, select its zero-amount input slot and attach its own proof to the same draft.
+
+Submission acknowledges admission. Confirm the matching hash, a present successful status, actual charged fee and finalized block through a trusted source. Re-read the registry after registration and balances/nonces after payment. A wallet registered at height H may spend at H+1, normally with nonce 2. Reserve pending nonces per deployment and authorizer across devices. If submission times out, look up the original receipt and committed nonce before retrying the persisted bytes while valid. A fresh Falcon signature can change the hash, and even a failed finalized transaction can consume fees and nonce.
+
+### Stablenet verification on December 3, 2026
+
+Native TLS reads against `kal-stablenet.visiondynamics.ch:50053` returned the
+operator-supplied block-zero hash and header version below. The SDK reproduced
+the supplied signing chain ID. `GetSigningWallet` returned an empty identity
+for the public deterministic recovery vector. Configure a fresh trusted pin
+for each deployment. The corresponding native submission port is `50052`.
+
+| Field | Observed value |
+| --- | --- |
+| Network | `kal_proto` |
+| Block zero | `be49f95c687853e10623d769a9edf990ebc07d887ba0bffa743bd720cf367428` |
+| Signing chain ID | `0023e3d5b8e4ef12012fb030a84d75a11acb21985778e0f3c1692158dcfc1b53` |
+| Block 51 | Header `200044` (v47), hash `313620e76d8d3dbb96c1a3f4511503b3e50286779592012b6f11233b9a75282f` |
+
+The offline v47 settlement harness used its own synthetic genesis. It applied a
+browser-signed registration at height 1 and a seven-unit Coin payment at height
+2. Both receipts carried status OK. After replay and process restart, the
+recipient held seven units and the sender's nonce was 2. To reproduce, build
+Web2ish, create an empty output directory, and use a Chromium executable and the
+matching validator test build.
+
+```sh
+W2SC_CHROMIUM=/path/to/chrome node scripts/test-falcon-browser.mjs "$out"
+"$NODE_BUILD/falcon-wallet-settlement-test" --client-interop "$out/registration.pb" "$out/coin.pb"
+```
+
+## Integrating an Ed25519 profile
+
+For sign-in and historical Ed25519 custody, choose a chain, profile and namespace:
 
 1. **Which chain?** That decides the `IdentityCodec` — how a public key becomes
    an address. Kalvora ships in the box at `web2-ish-self-custody/chains/kalvora`,
-   backed by [kalvora.js](#kalvora-and-kalvorajs).
+   backed by [kalvora.js](#historical-ed25519-wallets-and-kalvorajs).
 2. **Which profile of that chain?** That decides the transcript and, in
    particular, where the scrypt salt comes from.
 3. **Which namespace?** Your `applicationId`, your `networkId`, and — for a
@@ -15,7 +84,7 @@ The core has no profile registry. You import the profile object from the chain
 package and pass it in. There is no id string for a server, an environment
 variable, or a config file to swap out from under you.
 
-## Kalvora and kalvora.js
+## Historical Ed25519 wallets and kalvora.js
 
 The Kalvora chain is provided by [kalvora.js](https://github.com/IntoTheDerk/kalvora.js),
 the Kalvora SDK: `web2-ish-self-custody/chains/kalvora` calls its
@@ -25,15 +94,13 @@ transaction code — so the browser custody path stays offline.
 
 kalvora.js is an **optional peer dependency**. An application that imports
 `web2-ish-self-custody/chains/kalvora` installs it alongside this package, at
-one of the exact versions in this package's `peerDependencies`: alpha.1,
-alpha.2, or alpha.3. The development compatibility tests pin the reviewed
-alpha.3 source below; it is not an npm release:
+one of the exact versions in this package's `peerDependencies`. Existing Ed-only clients can keep a compatible 0.0.1 alpha. New Falcon clients use the reviewed 0.0.2 alpha:
 
 ```json
 {
   "dependencies": {
     "web2-ish-self-custody": "git+https://github.com/IntoTheDerk/web2-ish-self-custody.git#<reviewed-commit-sha>",
-    "kalvora.js": "git+https://github.com/IntoTheDerk/kalvora.js.git#f0be43698ec097db6e9005cb33a6b8e388818019"
+    "kalvora.js": "0.0.2-alpha.1"
   }
 }
 ```
@@ -58,6 +125,8 @@ proves the upgrade derives the same wallets.
 
 | you need | import | from |
 | --- | --- | --- |
+| current Kalvora offline custody and recovery | `runFalconOperation` | `web2-ish-self-custody/chains/kalvora-falcon` |
+| a review of a registration or Coin payment for the worker | `prepareFalconTransaction`, `falconDraftProof` | `web2-ish-self-custody/chains/kalvora-intent` |
 | a wallet whose namespace your service owns and can separate from every other service | `kalvoraEd25519ExternalSalt` | `web2-ish-self-custody/chains/kalvora` |
 | a public identity for a seed you already generated randomly | `deriveKalvoraEd25519IdentityFromSeed` | `web2-ish-self-custody/chains/kalvora` |
 | a seed that survives a password change, with a recovery code | `createWalletVault`, `createWalletVaultFromCredentials`, and the other vault functions | `web2-ish-self-custody` |
@@ -241,7 +310,6 @@ const result = await withDerivedWallet(
     return withKalvoraWalletFromMasterSeed(secrets.get(WALLET_SEED)!, (wallet) => ({
       wrongPassword: false,
       address: wallet.identity.address,
-      signature: wallet.signExactMessageUnsafe(confirmedTransactionBytes),
     }));
   },
   { applicationSecrets: [WALLET_SEED] },
