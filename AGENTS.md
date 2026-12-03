@@ -20,3 +20,12 @@ npm run verify
 
 Never edit a profile's transcript or a codec's encoding in place; changes get a
 new id (see docs/PROTOCOL.md#versioning).
+
+## Floorplan
+
+Use the Floorplan skill by default to keep a plain-English map of this
+repository alongside the written docs. Consult the map (`floorplan/`, local and
+git-ignored) before work that spans modules, and ask "Update the floorplan."
+after a change that adds, removes or moves them. It supplements `docs/` and
+never overrides the code or the rules above. Setup:
+[docs/floorplan/README.md](docs/floorplan/README.md).
