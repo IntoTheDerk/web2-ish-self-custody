@@ -1,3 +1,5 @@
+import bs58 from "bs58";
+import { isCanonicalFalcon1024PublicKey } from "../falconAccount.js";
 import type { RecoverySlot, SealedBox, WalletVault } from "../vault.js";
 
 export const FALCON_VAULT_FORMAT = "web2ish-kalvora-falcon-vault-v1";
@@ -6,7 +8,7 @@ export const HD_SCHEME = "Kalvora Falcon HD v2";
 
 export type FalconOptions = Readonly<{
   accountIndex?: number;
-  variant?: 1 | 2;
+  variant?: 2;
   walletHash?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
 }>;
 export type FalconDescriptor = Required<FalconOptions> & Readonly<{
@@ -53,14 +55,23 @@ export function requireFalconAccountId(value: unknown): string {
   return value;
 }
 
+/** Decode the signer before trusting a descriptor's variant field. */
+export function decodeFalcon1024Key(value: string): Uint8Array {
+  if (typeof value !== "string" || value.length > 2450 || value.length < 1793 || !base58.test(value)) invalid();
+  const key = bs58.decode(value);
+  if (!isCanonicalFalcon1024PublicKey(key)) invalid();
+  return key;
+}
+
 export function parseFalconDescriptor(value: unknown): FalconDescriptor {
   const { scheme, accountIndex, variant, walletHash, address, publicKey } =
     record(value, ["scheme", "accountIndex", "variant", "walletHash", "address", "publicKey"]);
   if (scheme !== HD_SCHEME || typeof accountIndex !== "number" || !Number.isInteger(accountIndex) ||
-      accountIndex < 0 || accountIndex > 0x7fffffff || (variant !== 1 && variant !== 2) ||
+      accountIndex < 0 || accountIndex > 0x7fffffff || variant !== 2 ||
       typeof walletHash !== "number" || !Number.isInteger(walletHash) || walletHash < 1 || walletHash > 11 ||
       typeof address !== "string" || address.length < 32 || address.length > 1538 || !base58.test(address) ||
-      typeof publicKey !== "string" || publicKey.length < 897 || publicKey.length > 2450 || !base58.test(publicKey)) invalid();
+      typeof publicKey !== "string") invalid();
+  decodeFalcon1024Key(publicKey);
   return { scheme, accountIndex, variant, walletHash: walletHash as FalconDescriptor["walletHash"], address, publicKey };
 }
 

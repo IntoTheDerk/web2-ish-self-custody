@@ -11,9 +11,9 @@ import { describe, expect, it } from "vitest";
 import { falconDraftProof, prepareFalconTransaction, validatedFalconTransactionBytes } from "../../src/chains/kalvoraIntent.js";
 
 const context = { chainId: new Uint8Array(32).fill(81), validatorVersion: 200044 };
-const key = FalconKey.fromSeed(new Uint8Array(64).fill(3));
-const sponsor = FalconKey.fromSeed(new Uint8Array(64).fill(7));
-const descriptor = (key: FalconKey) => ({ publicKey: key.publicKey, address: key.address, variant: 1 as const, walletHash: 1 as const });
+const key = FalconKey.fromSeed(new Uint8Array(64).fill(3), { variant: 2 });
+const sponsor = FalconKey.fromSeed(new Uint8Array(64).fill(7), { variant: 2 });
+const descriptor = (key: FalconKey) => ({ publicKey: key.publicKey, address: key.address, variant: 2 as const, walletHash: 1 as const });
 const address = bs58.decode(key.address);
 const sponsorAddress = bs58.decode(sponsor.address);
 const registration = () => buildWalletRegistration({ rawPublicKey: key.rawPublicKey, variant: key.variant }, {
@@ -59,9 +59,25 @@ describe("Falcon registration and payment intents", () => {
       draft.attach(falconDraftProof(intent, descriptor(current), signature));
     }
     const signed = draft.finalize();
-    expect(signed.auth?.signature.map(s => s.length)).toEqual([666, 666]);
+    expect(signed.auth?.signature.map(s => s.length)).toEqual([1280, 1280]);
     expect(signed.base?.hash).toHaveLength(32);
   });
+
+  it("refuses a Falcon-512 registration and a 512 Coin proof relabeled as 1024", async () => {
+    const legacy = FalconKey.fromSeed(new Uint8Array(64).fill(3), { variant: 1 });
+    const legacyRegistration = await buildWalletRegistration({ rawPublicKey: legacy.rawPublicKey, variant: 1 }, {
+      nonce: 1n, feeAmountParts: "120", grpcConfig: { transactionContext: context },
+    });
+    for (const kind of ["register", "sponsor-registration"] as const) {
+      expect(() => prepareFalconTransaction(serializeTransaction(legacyRegistration), context, { kind })).toThrow(/1024/);
+    }
+    const tx = payment();
+    tx.base!.publicKey!.walletAddress = bs58.decode(legacy.address);
+    tx.auth!.publicKey[0]!.walletAddress = bs58.decode(legacy.address);
+    const intent = prepareFalconTransaction(serializeTransaction(tx), context, { kind: "pay", inputSlot: 0 });
+    const proof = await legacy.sign(getTransactionSigningBytes(tx, context));
+    expect(() => falconDraftProof(intent, descriptor(legacy), proof)).toThrow();
+  }, 30_000);
 
   it("rejects a changed payment, signer, fee review, target chain, concrete type, domain or timestamp", () => {
     const tx = payment();

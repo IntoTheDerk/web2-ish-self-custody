@@ -1,6 +1,6 @@
 /** The Falcon account service API published at /server. */
 import type { IdentityCodec } from "../codec.js";
-import { signInFalcon512Codec, signInFalcon512ExternalSalt } from "../falconAccount.js";
+import { signInFalcon1024Codec, signInFalcon1024ExternalSalt } from "../falconAccount.js";
 import * as internal from "./index.js";
 import { falconAccountConfig } from "./config.js";
 import { IdentityError } from "./errors.js";
@@ -18,38 +18,38 @@ export {
   emailProviders,
 } from "./index.js";
 
-type FalconConfig<T> = Omit<T, "profile"> & { readonly profile: typeof signInFalcon512ExternalSalt };
+type FalconConfig<T> = Omit<T, "profile"> & { readonly profile?: typeof signInFalcon1024ExternalSalt };
 export type ServiceWalletMode = Exclude<internal.ServiceWalletMode, "random-vault">;
 export type IdentityServiceConfig = FalconConfig<internal.IdentityServiceConfig> & { readonly walletMode?: ServiceWalletMode };
 export type SecondFactorIdentityServiceConfig = FalconConfig<internal.SecondFactorIdentityServiceConfig> & { readonly walletMode?: ServiceWalletMode };
-export type ResolvedIdentityServiceConfig = FalconConfig<internal.ResolvedIdentityServiceConfig> & { readonly walletMode: ServiceWalletMode };
+export type ResolvedIdentityServiceConfig = internal.ResolvedIdentityServiceConfig & { readonly profile: typeof signInFalcon1024ExternalSalt; readonly walletMode: ServiceWalletMode };
 export type PlatformSaltConfig = FalconConfig<internal.PlatformSaltConfig>;
-export type ChallengeMessageInput = Omit<internal.ChallengeMessageInput, "curve"> & { readonly curve?: "falcon512" };
-export type CanonicalWalletIdentity = internal.CanonicalWalletIdentity & { readonly curve: "falcon512" };
-export type PublishedDerivationProfile = internal.PublishedDerivationProfile<"falcon512">;
-export type IdentityWallet = internal.IdentityWallet<"falcon512">;
-export type AuthenticatedIdentity = internal.AuthenticatedIdentity<"falcon512">;
-export type ResetCompletionResult = internal.ResetCompletionResult<"falcon512">;
-export type IdentityService<SecondFactor extends boolean = false> = internal.IdentityService<SecondFactor, "falcon512">;
+export type ChallengeMessageInput = Omit<internal.ChallengeMessageInput, "curve"> & { readonly curve?: "falcon1024" };
+export type CanonicalWalletIdentity = internal.CanonicalWalletIdentity & { readonly curve: "falcon1024" };
+export type PublishedDerivationProfile = internal.PublishedDerivationProfile<"falcon1024">;
+export type IdentityWallet = internal.IdentityWallet<"falcon1024">;
+export type AuthenticatedIdentity = internal.AuthenticatedIdentity<"falcon1024">;
+export type ResetCompletionResult = internal.ResetCompletionResult<"falcon1024">;
+export type IdentityService<SecondFactor extends boolean = false> = internal.IdentityService<SecondFactor, "falcon1024">;
 
 export const CHALLENGE_DOMAIN = internal.FALCON_CHALLENGE_DOMAIN;
 
 export function buildChallengeMessage(input: ChallengeMessageInput): string {
-  if (input.curve !== undefined && input.curve !== "falcon512") {
-    throw new IdentityError("The challenge requires Falcon-512.", "invalid-service-profile");
+  if (input.curve !== undefined && input.curve !== "falcon1024") {
+    throw new IdentityError("The challenge requires Falcon-1024.", "invalid-service-profile");
   }
-  return internal.buildChallengeMessage({ ...input, curve: "falcon512" });
+  return internal.buildChallengeMessage({ ...input, curve: "falcon1024" });
 }
 
 export function canonicalWalletIdentity(codec: IdentityCodec, input: internal.WalletIdentityInput): CanonicalWalletIdentity {
-  if (codec.id !== signInFalcon512Codec.id) {
-    throw new IdentityError("This account requires the Falcon-512 identity codec.", "invalid-public-key");
+  if (codec.id !== signInFalcon1024Codec.id) {
+    throw new IdentityError("This account requires the Falcon-1024 identity codec.", "invalid-public-key");
   }
-  return internal.canonicalWalletIdentity(signInFalcon512Codec, input, "falcon512") as CanonicalWalletIdentity;
+  return internal.canonicalWalletIdentity(signInFalcon1024Codec, input, "falcon1024") as CanonicalWalletIdentity;
 }
 
 export function verifyChallengeSignature(identity: CanonicalWalletIdentity, message: string, signature: string): boolean {
-  return identity.curve === "falcon512" && identity.codecId === signInFalcon512Codec.id &&
+  return identity.curve === "falcon1024" && identity.codecId === signInFalcon1024Codec.id &&
     internal.verifyChallengeSignature(identity, message, signature);
 }
 

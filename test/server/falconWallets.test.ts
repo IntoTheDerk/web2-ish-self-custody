@@ -22,11 +22,11 @@ describe("registered Falcon wallet enrollment", () => {
   });
 
   it("binds both proofs to all recovery, account and deployment fields", () => {
-    const key = FalconKey.fromSeed(new Uint8Array(64));
+    const key = FalconKey.fromSeed(new Uint8Array(64), { variant: 2 });
     const challenge: FalconEnrollmentChallenge = {
       challengeId: "3c44a009-17ea-450c-b577-3d01888128f3", accountId: "e4685fc9-7386-4f08-906d-61467f1132e0",
       serviceProfileId: config.serviceProfileId, deploymentId, expectedRevision: 0, vaultDigest: null,
-      descriptor: { scheme: "Kalvora Falcon HD v2", variant: 1, walletHash: 1, accountIndex: 0, address: key.address, publicKey: key.publicKey },
+      descriptor: { scheme: "Kalvora Falcon HD v2", variant: 2, walletHash: 1, accountIndex: 0, address: key.address, publicKey: key.publicKey },
       expiresAt: "2026-12-03T12:00:00.000Z",
     };
     const message = falconEnrollmentMessage(challenge);

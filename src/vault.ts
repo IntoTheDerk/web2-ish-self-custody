@@ -4,7 +4,7 @@ import type { IdentityCodec } from "./codec.js";
 import { deriveWalletSeedUnsafe } from "./derive.js";
 import { fingerprint } from "./encoding.js";
 import { DerivationError } from "./errors.js";
-import { signInFalcon512Codec } from "./falconAccount.js";
+import { signInFalcon1024Codec } from "./falconAccount.js";
 import { assertWalletPassword, normalizeUsername } from "./normalization.js";
 import type { DerivationProfile } from "./profile.js";
 import { accountKeypairFromSeed, signAccountMessage } from "./seed.js";
@@ -690,7 +690,7 @@ async function withVaultSeed<T>(
 
     // The AAD already binds the address, but recomputing it proves the sealed
     // seed is the one this envelope names rather than trusting the label.
-    const curve = codec.id === signInFalcon512Codec.id ? "falcon512" : "ed25519";
+    const curve = codec.id === signInFalcon1024Codec.id ? "falcon1024" : "ed25519";
     const pair = accountKeypairFromSeed(seed, curve);
     secretKey = pair.secretKey;
     const publicKeyBytes = pair.publicKey;
@@ -977,7 +977,7 @@ function parseSharedMembers(
     networkId: requireText(vault["networkId"], "networkId"),
     normalizedUsername: requireText(vault["normalizedUsername"], "normalizedUsername"),
     address: requireText(vault["address"], "address"),
-    publicKey: requireText(vault["publicKey"], "publicKey", vault["codecId"] === signInFalcon512Codec.id ? 1796 : 256),
+    publicKey: requireText(vault["publicKey"], "publicKey", vault["codecId"] === signInFalcon1024Codec.id ? 3588 : 256),
     seed: requireBox(vault["seed"], "seed"),
     password: Object.freeze({
       kdf: Object.freeze({

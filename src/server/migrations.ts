@@ -461,7 +461,7 @@ export function identityMigrations(
            CONSTRAINT ${p}_account_recovery_keys_status CHECK (status IN ('active', 'used', 'removed')),
            CONSTRAINT ${p}_account_recovery_keys_used CHECK ((status = 'used') = (used_at IS NOT NULL)),
            CONSTRAINT ${p}_account_recovery_keys_removed CHECK ((status = 'removed') = (removed_at IS NOT NULL)),
-           UNIQUE (service_profile_id, public_key)
+           ${curve === "falcon1024" ? `CONSTRAINT ${p}_recovery_key_unique ` : ""}UNIQUE (service_profile_id, public_key)
          )`,
         `CREATE UNIQUE INDEX IF NOT EXISTS ${p}_account_recovery_keys_active_idx
            ON ${p}_account_recovery_keys (account_id) WHERE status = 'active'`,
@@ -923,9 +923,9 @@ export function identityMigrations(
         )`,
       ]),
     })]),
-    ...(curve !== "falcon512" ? [] : [Object.freeze({
-      version: 16,
-      name: "falcon-account-keys",
+    ...(curve !== "falcon1024" ? [] : [Object.freeze({
+      version: 17,
+      name: "falcon1024-account-keys",
       statements: Object.freeze([
         // Third-party migration runners may execute the exported SQL directly.
         // Bind both constraint replacements atomically to the immutable profile.
@@ -934,20 +934,24 @@ export function identityMigrations(
            IF NOT EXISTS (
              SELECT 1 FROM ${p}_service_profiles
              WHERE service_profile_id = '${serviceProfileId}' AND profile_id = '${profileId}'
-               AND curve = 'falcon512' AND application_id = '${applicationId}' AND network_id = '${networkId}'
+               AND curve = 'falcon1024' AND application_id = '${applicationId}' AND network_id = '${networkId}'
            ) THEN
              RAISE EXCEPTION 'Falcon account keys require a fresh Falcon profile namespace';
            END IF;
            ALTER TABLE ${p}_account_wallets
            DROP CONSTRAINT ${p}_account_wallets_public_key,
            ADD CONSTRAINT ${p}_account_wallets_public_key CHECK (
-             octet_length(public_key) = 1796 AND public_key COLLATE "C" ~ '^F_09[0-9a-f]+$'
+             octet_length(public_key) = 3588 AND public_key COLLATE "C" ~ '^F_0a[0-9a-f]+$'
            );
            ALTER TABLE ${p}_account_recovery_keys
+           DROP CONSTRAINT IF EXISTS ${p}_recovery_key_unique,
            DROP CONSTRAINT ${p}_account_recovery_keys_public_key,
            ADD CONSTRAINT ${p}_account_recovery_keys_public_key CHECK (
-             octet_length(public_key) = 1794 AND public_key COLLATE "C" ~ '^09[0-9a-f]+$'
+             octet_length(public_key) = 3586 AND public_key COLLATE "C" ~ '^0a[0-9a-f]+$'
            );
+           -- A random 3586-character public key can exceed PostgreSQL's B-tree item limit.
+           CREATE UNIQUE INDEX IF NOT EXISTS ${p}_recovery_key_digest
+             ON ${p}_account_recovery_keys (service_profile_id, sha256(decode(public_key, 'hex')));
          END;
          $falcon$`,
       ]),
