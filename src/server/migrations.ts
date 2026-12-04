@@ -11,7 +11,7 @@ const literalPattern = /^[a-z0-9][a-z0-9._:-]{0,79}$/u;
  * first. Nothing here interpolates caller text that has not passed one of
  * these two gates.
  */
-function assertIdentifier(value: string, field: string): string {
+export function assertIdentifier(value: string, field: string): string {
   if (!identifierPattern.test(value)) {
     throw new IdentityError(
       `Invalid ${field}; expected lowercase snake_case, 1-32 characters.`,
@@ -66,7 +66,7 @@ export function identityMigrations(
   // tell which one produced each row.
   const codecId = assertLiteral(profile.codec.id, "codecId");
   const algorithm = assertLiteral(profile.algorithm, "algorithm");
-  const curve = profile.curve;
+  const curve = assertLiteral(profile.curve, "curve");
 
   const mutationGuard = `${p}_reject_immutable_mutation`;
 
@@ -923,6 +923,35 @@ export function identityMigrations(
         )`,
       ]),
     })]),
+    ...(curve !== "falcon512" ? [] : [Object.freeze({
+      version: 16,
+      name: "falcon-account-keys",
+      statements: Object.freeze([
+        // Third-party migration runners may execute the exported SQL directly.
+        // Bind both constraint replacements atomically to the immutable profile.
+        `DO $falcon$
+         BEGIN
+           IF NOT EXISTS (
+             SELECT 1 FROM ${p}_service_profiles
+             WHERE service_profile_id = '${serviceProfileId}' AND profile_id = '${profileId}'
+               AND curve = 'falcon512' AND application_id = '${applicationId}' AND network_id = '${networkId}'
+           ) THEN
+             RAISE EXCEPTION 'Falcon account keys require a fresh Falcon profile namespace';
+           END IF;
+           ALTER TABLE ${p}_account_wallets
+           DROP CONSTRAINT ${p}_account_wallets_public_key,
+           ADD CONSTRAINT ${p}_account_wallets_public_key CHECK (
+             octet_length(public_key) = 1796 AND public_key COLLATE "C" ~ '^F_09[0-9a-f]+$'
+           );
+           ALTER TABLE ${p}_account_recovery_keys
+           DROP CONSTRAINT ${p}_account_recovery_keys_public_key,
+           ADD CONSTRAINT ${p}_account_recovery_keys_public_key CHECK (
+             octet_length(public_key) = 1794 AND public_key COLLATE "C" ~ '^09[0-9a-f]+$'
+           );
+         END;
+         $falcon$`,
+      ]),
+    })]),
   ]);
 }
 
@@ -1025,6 +1054,21 @@ export async function runIdentityMigrations(
   const executed: number[] = [];
 
   for (const migration of identityMigrations(config)) {
+    // An existing ledger only pins migration numbers. Confirm that its immutable
+    // profile actually belongs to this configuration before touching account data.
+    if (migration.version === 2) {
+      const match = await sql.query(
+        `SELECT 1 FROM ${p}_service_profiles WHERE service_profile_id = $1 AND profile_id = $2
+           AND curve = $3 AND algorithm = $4 AND application_id = $5 AND network_id = $6
+           AND kdf_n = $7 AND kdf_r = $8 AND kdf_p = $9 AND kdf_dk_len = $10`,
+        [config.serviceProfileId, config.profile.id, config.profile.curve, config.profile.algorithm,
+          config.applicationId, config.networkId, config.profile.kdf.N, config.profile.kdf.r,
+          config.profile.kdf.p, config.profile.kdf.dkLen],
+      );
+      if (match.length !== 1) {
+        throw new IdentityError("Stored profile differs from configuration; use a new service namespace.", "invalid-service-profile");
+      }
+    }
     if (appliedVersions.has(migration.version)) {
       continue;
     }

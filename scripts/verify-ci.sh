@@ -188,8 +188,7 @@ check_npm_ci() {
 run "npm ci (lockfile in sync with package.json)" check_npm_ci
 
 # --- npm run verify, one gate per step -------------------------------------
-# Every independent vector verifier must be both run by verify:vectors:python
-# and shipped in package.json `files`, so a new one cannot be added half-wired.
+# Run every historical verifier in the source checkout. Only Falcon signing vectors ship.
 check_vector_verifiers_wired() {
   node -e '
     const fs = require("node:fs");
@@ -200,14 +199,13 @@ check_vector_verifiers_wired() {
     for (const name of scripts) {
       const path = `scripts/${name}`;
       if (!run.includes(`python3 ${path}`)) { console.log(`${path} is not run by verify:vectors:python`); bad = true; }
-      if (!pkg.files.includes(path)) { console.log(`${path} is not in package.json files`); bad = true; }
     }
-    if (!bad) console.log(`${scripts.length} verifier(s) run and shipped`);
+    if (!bad) console.log(`${scripts.length} verifier(s) covered`);
     process.exit(bad ? 1 : 0);
   '
 }
 
-run "vector verifiers are run and shipped" check_vector_verifiers_wired
+run "historical vector verifiers are wired" check_vector_verifiers_wired
 run "typecheck"   npm run --silent typecheck
 run "unit tests"  npm test
 if python3 -c 'import cryptography' >/dev/null 2>&1; then

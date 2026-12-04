@@ -2,31 +2,24 @@
 
 ## Security objective
 
-The SDK permits a client to recreate a signing identity from credentials without persistent wallet-secret storage. It attempts to keep derived secret material within one short callback scope and to erase SDK-owned buffers afterward.
+Web2ish derives a Falcon-512 account key on the client for sign-in. The optional account recovery key uses its own independently generated 32-byte seed. Each synchronous signing callback limits how long SDK-owned secret buffers remain accessible. The browser and application must be trusted while they hold those secrets.
 
-Alternatively, random-vault mode encrypts a randomly generated seed. See
-[Wallet modes](WALLET_MODES.md) for its storage and access-control requirements.
-In that mode password changes and recovery-code unlocking are vault features.
-In the deterministic modes the identity service offers opt-in account
-changes, off by default: sign-in-key rotation and recovery keys
-([account changes](#account-changes)), and account recovery by email and the
-signed-in reset ([account resets](#account-resets)). Each rebinds the account
-to a new key and never recovers the old one; a platform that keys other state
-on the old key, such as an on-chain permission, retires it there itself.
+A separate Falcon HD v2 key authorizes chain transactions. A wallet vault can preserve its root through an account password change or reset. Recovering an account rebinds its sign-in key. Restoring its chain wallet still requires the original derivation inputs or the encrypted root and a valid unlock credential. [Wallet modes](WALLET_MODES.md)
 
 ## Fundamental tradeoff
 
-The public key or wallet address is a password-verification oracle. An attacker can derive candidate identities offline until one matches. Scrypt increases the cost of each guess; it does not add entropy to a human password.
+With a public salt, the sign-in public key or an address of a password-derived chain wallet allows someone with the derivation inputs to test password guesses offline. Scrypt increases the cost of each guess. A random-root wallet's encrypted password wrapper also permits offline guessing by anyone who obtains its ciphertext.
 
 The username is domain and identity context, not a secret. It must not be counted as password entropy.
 
 ## Offline guessing cost
 
-Each offline guess costs one run of the profile's KDF, so the KDF sets the price
-of a guess and the password's entropy sets how many guesses are needed. The
-sign-in profile v2 (`signInEd25519ExternalSaltV2`,
-[protocol](PROTOCOL.md#the-sign-in-profile-v2)) raises the price four times
-over v1; it adds no entropy, and a weak password stays weak.
+The Falcon account profile uses scrypt with `N = 262144, r = 8, p = 1` and a 32-byte output, requiring about 256 MiB of working memory per derivation. Falcon key generation also runs on the client. Password entropy determines how many guesses an attacker must try. [Account sign-in profile](PROTOCOL.md#account-sign-in-profile)
+
+<details>
+<summary>Historical KDF measurements for selecting the scrypt work factor</summary>
+
+The following v1 and v2 labels refer to retired v0.18 Ed25519 profiles. These measurements describe their password-stretching costs. They do not measure full Falcon account derivation latency.
 
 **Measured** on an Apple M5 Max laptop, Node 24.21.0, one derivation at a time,
 `@noble/hashes` 2.0.1 (the SDK's KDF code, pure JavaScript, in a
@@ -87,6 +80,8 @@ in about four days against v2 on the same hardware. Only password entropy
 changes the order of magnitude, so the application's strength policy (below)
 remains the main defence.
 
+</details>
+
 ## Password floor
 
 Every derivation, vault creation, and vault password change requires a password of at least 10 characters (Unicode code points of well-formed UTF-8) and at most 1,024 UTF-8 bytes. That floor exists to reject the obviously unusable; it is not a strength guarantee. Length says little about guessability — a ten-character dictionary word with a digit appended falls early to an offline attacker who holds the public identity.
@@ -96,9 +91,11 @@ The strength policy therefore belongs to the application at the moment a passwor
 ## Server-keyed salt
 
 The public key or address is a password oracle (above). The server-keyed salt
-(`startOprfSalt`, `createOprfServer`; [protocol](PROTOCOL.md#part-5--the-server-keyed-salt))
+(`startOprfSalt`, `createOprfServer`; [protocol](PROTOCOL.md#server-keyed-salt))
 removes that oracle from everyone who lacks the service's OPRF key, without the
 service learning the password or being able to compute a key.
+
+This optional salt exchange uses the Ristretto255 group. Falcon provides the account and wallet signatures. The salt exchange has its own cryptographic assumptions.
 
 | property | consequence |
 | --- | --- |
@@ -123,10 +120,10 @@ service learning the password or being able to compute a key.
 
 ## Failure modes
 
-The loss and change rows are about a wallet: the key a chain wallet profile derives, or a wallet derived from an application secret. For a sign-in key, the key of the [sign-in profile](#sign-in-profile), the same events lose or change the key that signs in to the service, which a rotation (while the old password is known) or a recovery key, an emailed reset code or a signed-in reset (afterwards) replaces at the service, if the deployment enables them; neither recovers the old key or anything derived from it. A sign-in key holds no funds.
+Account access and chain custody can fail independently. An authorized rotation or recovery binds a replacement account key. The encrypted Falcon wallet root and its unlock credentials are what preserve access to an existing wallet after those changes.
 
 - Forgotten password or username: permanent wallet loss, unless the wallet was enrolled in a wallet vault beforehand and its recovery code is still held.
-- Lost vault password and lost recovery code: permanent wallet loss. For a v2 vault, that means the password and every code in its set.
+- Loss of the vault password and all valid vault recovery codes prevents unlocking a random-root wallet. A deterministic wallet may also be reconstructed with its complete original derivation inputs.
 - Retired or replaced recovery code: it stops opening the current envelope only. A copy of the vault from before the change still opens with it.
 - Password or username change during deterministic derivation: different wallet identity; no automatic account update.
 - Profile/context change: different wallet identity.
@@ -145,40 +142,37 @@ The loss and change rows are about a wallet: the key a chain wallet profile deri
 | property | consequence |
 | --- | --- |
 | Password-derived | A secret has exactly the wallet's offline-guessing exposure and adds no entropy; the public key stays the cheaper oracle for the password. An application that uses one as a key-encryption key should also mix in a random per-account salt that it stores, so the key cannot be computed from the password alone and changes whenever that salt is replaced. |
-| Independent of the wallet key | Derived from the scrypt output, not from the exportable wallet key, so a holder of the wallet key or of its signatures cannot compute a secret (provided the profile's key-derivation step is one-way, as Kalvora's hardened SLIP-0010 is; the core cannot check this), and a holder of a secret cannot compute the wallet key or another label's secret. A profile without a key-derivation step, whose wallet key is the scrypt output, refuses secrets (`secret-unavailable`), and so does one whose step returns the scrypt output unchanged. A profile with any other invertible step must not be used with secrets. |
+| Independent keys | Distinct HKDF domains separate the sign-in root and each labeled application secret. Possession of a sign-in private key does not disclose a wallet's application secret. Compromise of a wallet's application secret exposes all chain keys derived under that secret. |
 | Bounded lifetime | The intermediate key is zeroed before the callback runs and the secrets when it returns or throws, and the core keeps no other copy of a secret. A callback that returns a secret's bytes rather than a copy fails (`wallet-scope-closed`). A copy kept beyond the callback is the application's to protect and zero. The vault path never computes them. |
 | Tied to the credentials | A password, username, salt, context or profile-id change gives every label a different secret, so whatever an application sealed under a secret must be re-protected before the old password is gone. |
 
 ## Sign-in profile
 
-`signInEd25519ExternalSalt` (v1) and `signInEd25519ExternalSaltV2` (v2, the same construction at four times the scrypt cost) derive a sign-in key: an Ed25519 key whose `S_` identifier no chain accepts, for an identity service to enroll in place of a wallet. An application that also needs a wallet derives its master seed as an application secret of the same run and opens it with `withKalvoraWalletFromMasterSeed` ([protocol](PROTOCOL.md#part-3--the-sign-in-profile)).
+`signInFalcon512ExternalSalt` derives the sign-in key. The account service binds its `F_` public identifier, SHA-256 address, profile and codec. Optional wallet enrollment independently proves possession of both the sign-in and chain keys, and can store the encrypted chain-wallet envelope when explicitly enabled. [Protocol](PROTOCOL.md#account-sign-in-profile)
 
-| property | consequence |
+| Property | Consequence |
 | --- | --- |
-| Sign-in and wallet records | Ordinary sign-in stores the public sign-in key and receives its signatures. Opt-in Falcon enrollment also links the account to its public wallet descriptor and can store its encrypted envelope. Recovering the sign-in account does not decrypt that envelope. |
-| Still a password oracle | The sign-in public key is a password verifier at scrypt cost, like a wallet public key; the sign-in profile v2 raises that cost four times ([offline guessing cost](#offline-guessing-cost)). Anyone holding the service's database can guess offline, and a correct guess gives the password, and with it every key of the run: the sign-in key, every application secret, and the wallet derived from one. |
-| A published wallet address is an oracle too | Once a wallet's address is public, anyone who also knows the username and the public salt can guess offline with no service data at all, and a hit gives the sign-in key as well as the wallet. Only high-entropy, password-manager-generated passwords resist either attack. |
-| Independent branches | The sign-in key and the application secrets are HKDF-SHA256 outputs of the same scrypt output under different public domain strings. Neither the sign-in key nor its signatures give a secret, and a secret does not give the sign-in key. |
-| No check value for the wallet | A mistyped password derives a different wallet without any error. The application compares the run's sign-in public key with the enrolled one before it uses or shows the wallet. |
-| Bound to the profile | The wallet depends on the password, the username, the salt, the context, the application's label and the sign-in profile (its id, domains and KDF). A change to any of them is a different wallet; only an application's own encrypted backup of the master seed carries a wallet across one. Moving a user from v1 to v2 is such a change. Released sign-in profiles therefore stay exported after they are retired. |
-| Memory | v2 allocates about 256 MiB per derivation, v1 about 64 MiB. Run one derivation at a time in a dedicated worker and terminate it afterwards. |
-| Bounded lifetime | `withKalvoraWalletFromMasterSeed` works on its own copy of the master seed and zeroes it, and zeroes the wallet key when its synchronous callback returns or throws. The master seed passed in stays the caller's: an application secret's own array is zeroed by `withDerivedWallet` when its callback returns, and any copy the caller made is the caller's to zero. |
+| Password guessing | With a public salt, an attacker who has the necessary username, context and sign-in public key can test guesses offline. A public deterministic wallet address can serve the same purpose when the attacker knows its derivation inputs. |
+| Key separation | The sign-in key, an application's labeled secrets and a randomly generated recovery key have different roles. Learning the password and the complete derivation inputs exposes the deterministic branches. Recovery of the sign-in account alone does not decrypt an independently protected vault. |
+| Profile changes | The password, username, application, network, external salt and profile domains determine the sign-in key. Pin each deployment's inputs. Compare the derived sign-in identity to the enrolled one before using a derived chain wallet. |
+| Client memory | Run one password derivation at a time in a dedicated worker. The SDK clears secret-key and intermediate buffers that it owns after a synchronous operation. Copies made by application code are the application's responsibility. |
+| Historical accounts | Programs that use the Ed25519 credentials from v0.18 can keep that version pinned. A new Falcon enrollment has a different key. |
 
 ## Account changes
 
 `rotateSignInKey`, `changeEmail`, `enrollRecoveryKey`, `removeRecoveryKey`,
 `beginRecovery` and `completeRecovery` change what signs in to an account, so
 each is authorized by signatures over the
-[account-change message](PROTOCOL.md#part-4--the-account-change-message).
+[account-change message](PROTOCOL.md#account-change-message).
 
 | property | consequence |
 | --- | --- |
-| Strict Ed25519 | Every account-change signature is checked against RFC 8032's strict rules (S < L, canonical A and R, A not of small order) before noble's `zip215: false` verification. The permissive rule, and some OpenSSL releases (3.5.4, as bundled with `cryptography` 46.0.3), accept a small-order key with R = identity and S = 0 for every message; no submitted key of small order or in a non-canonical encoding is ever enrolled, at registration either. |
+| Pinned Falcon-512 proofs | Account and recovery proofs cover the v2 message under the service's pinned account profile. The current service accepts canonical 897-byte Falcon-512 public keys and 666-byte padded signatures in lowercase hex. Account enrollment and changes requiring a new key also verify proof of possession. |
 | Proof of the password, not a session | A stolen session token alone cannot rotate the key, make a signed email change (`changeEmail`), or add or remove a recovery key: each needs a fresh signature by the enrolled key over a single-use challenge. `updateAccount` and the router's `PATCH /accounts/me` still change the email with a session alone and report nothing to `onSecurityEvent`; a host that treats the email as a security channel refuses `email` there and changes it only through `changeEmail`. A session can still list and revoke sessions. |
 | One statement | Each change re-checks its session or recovery token, the account's `active` status and the enrolled key under row locks, and revokes sessions in the same statement. A signed-in change whose enrolled key a rotation or a recovery moved before its statement locked the key is refused (`stale-key`), and of two completions of one recovery the second gets the uniform `invalid-signature`. Other concurrent changes apply one after the other ([details](SERVER_API.md#statements-and-lock-order)). |
 | Other sessions end | A rotation revokes every other session of the account and a recovery revokes every session. Login locks the account and rechecks the enrolled key before issuing a session, so a concurrent key replacement cannot leave a newly issued old-key session outside the completion's revocation snapshot. |
-| A recovery key is a full credential | With the username, it takes over the account login without the password. It is single use (`used` at completion), a new enrollment retires the previous one, and the operator can revoke it (`revokeRecoveryKeys`). Its secret never reaches the service; the application must make it high-entropy, because its public key is stored. |
-| Recovery is not key recovery | A completed recovery binds a new key. Under a chain wallet profile the old wallet is not recovered; under the sign-in profile a wallet derived from the old password is not either. Data an application sealed under the old password needs its own recovery path. |
+| Recovery seed | A holder of the independent 32-byte recovery seed and username can authorize replacement of the account's sign-in key. Back up this seed privately. The server stores only its public key. Successful completion consumes the recovery key and revokes prior sessions. A fresh enrollment replaces the previous recovery factor. |
+| Wallet continuity | Completion binds a replacement sign-in key. An enrolled Falcon wallet descriptor stays linked to the account. Opening that wallet requires the original deterministic inputs or a recovery code or password for its encrypted root. |
 | The server is trusted for account control | An operator with database write access can bind any key or recovery key, as it always could bind any enrolled key; audit rows and the alerts in [SERVER_API.md](SERVER_API.md#what-an-operator-with-database-access-can-and-cannot-do) make that visible, not impossible. |
 | Uniform refusals | Every recovery failure an unauthenticated caller can cause is one `invalid-signature`; no code is added to `enumerationSensitiveCodes`. |
 
@@ -252,6 +246,8 @@ bits) by default, or 6 digits (about 20 bits) with
 
 ## Server boundary
 
-A deterministic service (`service-deterministic` or `per-account-deterministic`) stores public identity, profile ID, the public salt (the service's, or one per account), session records, and one-use challenges, and, with recovery keys enabled, recovery public keys and SHA-256 digests of recovery tokens, and, with account resets, each account's two reset settings and SHA-256 digests of reset codes (80 bits, so a read of the digests does not yield a live code), and, with the second sign-in factor, domain-separated SHA-256 digests of second-factor tickets (256 bits) and no factor data. It does not need a seed, private key, wallet password, recovery code, application secret, or encrypted vault. Random-vault mode additionally stores encrypted vaults, retrievable only after platform authorization; a stolen vault permits offline password guessing. In no mode does the SDK send a plaintext seed, private key, wallet password, recovery code, or application secret to the server. Under the sign-in profile the public identity it stores is the sign-in key's, and it needs nothing about the user's wallet. The sign-in profile is served only in the deterministic modes; `random-vault` mode refuses it.
+The identity service stores the public sign-in key, profile and salt, session records and one-use challenges. With account recovery enabled it also stores the recovery public key and SHA-256 digests of short-lived recovery tokens. Email resets and optional second-factor tickets store digests of their codes and tokens. The SDK leaves the host's second-factor secrets with the host.
+
+An explicit Falcon wallet enrollment adds the descriptor and, if enabled, an encrypted root envelope. A database read can expose the password verifier and ciphertext for offline guessing. A database writer can change service-controlled account records. It still takes the wallet signing key to authorize an on-chain transaction. The client keeps passwords, recovery seeds, wallet roots, vault recovery codes and plaintext application secrets local.
 
 A server pepper used to generate an external salt is not wallet custody, but it introduces server dependency and does not stop the server from testing password guesses against a known public identity.

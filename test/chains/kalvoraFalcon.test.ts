@@ -1,3 +1,4 @@
+import "../support/withHistoricalAccountKeys.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import bs58 from "bs58";
 import { decodeWalletAddress, deriveFalconAddress, verifyFalconSignature } from "kalvora.js/wallet";

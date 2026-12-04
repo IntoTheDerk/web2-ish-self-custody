@@ -1,3 +1,4 @@
+import "../support/withHistoricalAccountKeys.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { sha256 } from "@noble/hashes/sha2.js";

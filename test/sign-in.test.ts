@@ -1,3 +1,4 @@
+import "./support/withHistoricalAccountKeys.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { extract } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";

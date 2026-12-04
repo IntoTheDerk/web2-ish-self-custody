@@ -5,14 +5,26 @@ published to npm, and consumers pin a reviewed commit SHA (see the
 [README](README.md#install)). Entries are drawn from the annotated tag messages
 and the commit history.
 
-## v0.18.0-alpha.0 — unpublished candidate
+## v0.19.0-alpha.0 (unreleased)
+
+**Breaking change.** The client and identity service use padded Falcon-512 for account registration,
+login, rotation, recovery and reset. The new sign-in profile derives a scoped account key and
+independent application secrets. A user can back up a separate randomly generated recovery seed.
+Kalvora HD v2 wallets retain their existing descriptors and transaction formats.
+
+The published entry points reject Ed25519. The historical Kalvora adapter and its 0.0.1-series
+peers have retired. Keep legacy applications on v0.18. Create a fresh service profile ID and
+table prefix for Falcon, run migrations, and enroll the new account and recovery public keys.
+An existing on-chain wallet still needs its original recovery material.
+
+## v0.18.0-alpha.0 — 2026-12-03 (alpha pre-release)
 
 Registered Kalvora wallets use the optional `kalvora.js@0.0.2-alpha.1` peer.
 The new `chains/kalvora-falcon` entry point derives or encrypts a Falcon HD v2
 root and signs in a one-operation browser worker. `chains/kalvora-intent` supports
 review of single-key registration, sponsored registration and Coin payments.
-An identity service can opt into proof-checked enrollment and revisioned
-ciphertext storage alongside existing accounts. The host pins the deployment,
+An identity service can enable migration 15 for proof-checked enrollment and
+revisioned ciphertext storage alongside existing accounts. The host pins the deployment,
 submits signed bytes and confirms finalized receipts.
 
 Several recovery codes per wallet vault (additive). A new v2 envelope,
@@ -45,16 +57,13 @@ its functions produce and accept is the same, and no existing vector moves.
 - Refresh Vitest to 4.1.12 and its locked development dependencies to resolve
   current tooling advisories; production dependencies remain unchanged.
 
-- Allow the optional `kalvora.js` peer at exactly `0.0.1-alpha.3`, retaining
-  alpha.1 and alpha.2 compatibility. Pin development verification to reviewed
-  commit `f0be43698ec097db6e9005cb33a6b8e388818019`.
-- Verify unchanged Kalvora wallet identities, addresses, signatures, SLIP-0010
-  path and bounded signer lifetime against the existing tests and independent
-  Python vectors. This is compatibility metadata, not a wallet migration:
-  no profile IDs, transcripts, codecs, derivation, vectors or migrations change.
-- The alpha.3 transaction protocol requires its own trusted chain configuration;
-  accepting its wallet peer does not establish network readiness or authorize
-  live broadcasts. Neither candidate is published by this change.
+- The historical Ed25519 entry point supports `kalvora.js` versions
+  `0.0.1-alpha.1`, `0.0.1-alpha.2`, `0.0.1-alpha.3` and `0.0.2-alpha.1`.
+  Development verification pins `0.0.2-alpha.1`. Packed consumer tests
+  reproduce the historical identity with each supported peer.
+- On v47 Stablenet, Web2ish signed a self-funded registration, a first Coin
+  payment and a sponsored registration. A safe-send to an unregistered wallet
+  returned `INVALID_SAFE_SEND`. [Rehearsal results](https://github.com/IntoTheDerk/web2-ish-self-custody/pull/47)
 
 ## v0.17.0-alpha.0 — 2026-10-31 (alpha pre-release)
 

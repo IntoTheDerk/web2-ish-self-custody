@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { build, preview } from "vite";
+import { signInFalcon512Codec, signInFalcon512ExternalSalt } from "web2-ish-self-custody";
+import { buildChallengeMessage, canonicalWalletIdentity, verifyChallengeSignature } from "web2-ish-self-custody/server";
 
 // Test the distributed JS in a production browser bundle, including its module worker.
 const outDir = await mkdtemp(join(tmpdir(), "web2ish-falcon-browser-"));
@@ -19,12 +21,35 @@ try {
   const first = await browser.newPage();
   await first.goto(url);
   await first.waitForFunction(() => !!window.falconTest);
+  const setup = {
+    accountId: "a62109ed-858b-42a9-a7cb-35180acd119f", mode: "per-account-deterministic",
+    profileId: signInFalcon512ExternalSalt.id, codecId: signInFalcon512Codec.id,
+    normalizedUsername: "browser-alice", applicationId: "browser-test", networkId: "kal_proto",
+    publicSaltHex: "5c".repeat(32),
+  };
+  const challenge = buildChallengeMessage({ serviceProfileId: "browser-falcon", applicationId: setup.applicationId,
+    networkId: setup.networkId, purpose: "registration", usernameNormalized: setup.normalizedUsername,
+    nonceHex: "ba".repeat(32), expiresAt: new Date(Date.now() + 300_000) });
+  const login = await first.evaluate(([s, m]) => window.falconTest.authenticate(s, m), [setup, challenge]);
+  function verify(input) {
+    const pub = canonicalWalletIdentity(signInFalcon512Codec, input);
+    assert.equal(verifyChallengeSignature(pub, challenge, Buffer.from(input.signature).toString("hex")), true);
+  }
+  verify(login);
+  const { proof, backup: accountBackup } = await first.evaluate(m => window.falconTest.recoverAccount(m), challenge);
+  const recoveryId = "F_" + proof.publicKey;
+  verify({ ...proof, publicKey: recoveryId, address: signInFalcon512Codec.encodeAddress(signInFalcon512Codec.decodePublicKey(recoveryId)) });
+  verify(accountBackup);
+  assert.notEqual(recoveryId, accountBackup.publicKey);
   assert.equal(await first.evaluate(() => window.falconTest.cancel()), true);
   const backup = await first.evaluate(() => window.falconTest.enroll());
   await first.close();
   const second = await browser.newPage();
   await second.goto(url);
   await second.waitForFunction(() => !!window.falconTest);
+  const restored = await second.evaluate(([s, m]) => window.falconTest.authenticate(s, m), [setup, challenge]);
+  verify(restored);
+  assert.equal(restored.publicKey, login.publicKey);
   const result = await second.evaluate(saved => window.falconTest.recoverAndPay(saved), backup);
   assert.equal(result.address, backup.vault.descriptor.address);
   for (const name of ["registration", "coin"]) {
@@ -33,7 +58,7 @@ try {
     // Optional output for the native validator's offline settlement and restart test.
     if (process.argv[2]) await writeFile(join(process.argv[2], name + ".pb"), bytes);
   }
-  console.log("Browser worker cancellation, recovery, registration and Coin signing passed.");
+  console.log("Browser Falcon account derivation, signatures, backup, recovery, registration and Coin signing passed.");
 } finally {
   await browser?.close();
   if (server) await server.close();

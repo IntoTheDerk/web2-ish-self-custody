@@ -21,6 +21,7 @@ export type {
 
 export {
   CHALLENGE_DOMAIN,
+  FALCON_CHALLENGE_DOMAIN,
   buildChallengeMessage,
   canonicalWalletIdentity,
   verifyChallengeSignature,

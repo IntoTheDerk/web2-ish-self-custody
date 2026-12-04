@@ -1,3 +1,4 @@
+import "../support/withHistoricalAccountKeys.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createRandomAccountWallet, withAccountWallet, openWalletVaultWithPassword, rewrapWalletVaultPassword, signInEd25519ExternalSalt, type AccountWalletSetup } from "../../src/index.js";

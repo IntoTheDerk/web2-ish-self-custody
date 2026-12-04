@@ -1,16 +1,15 @@
-import { ed25519 } from "@noble/curves/ed25519.js";
-import { hexToBytes } from "@noble/hashes/utils.js";
 import type { IdentityCodec } from "../codec.js";
-import { utf8 } from "../encoding.js";
+import { retiredAccountKeys } from "../retiredAccountKeys.js";
 import { DerivationError } from "../errors.js";
+import type { DerivationProfile } from "../profile.js";
+import { verifyAccountSignature } from "./accountChangeSignature.js";
 import { IdentityError } from "./errors.js";
 import type { ChallengePurpose } from "./types.js";
 
 export const CHALLENGE_DOMAIN = "web2-ish-self-custody auth challenge v1";
+export const FALCON_CHALLENGE_DOMAIN = "web2-ish-self-custody auth challenge falcon512 v2";
 
 const hex64 = /^[0-9a-f]{64}$/u;
-const hex128 = /^[0-9a-f]{128}$/u;
-const ED25519_PUBLIC_KEY_BYTES = 32;
 
 function assertNoLineBreak(value: string, field: string): string {
   if (/[\r\n]/u.test(value)) {
@@ -23,6 +22,7 @@ function assertNoLineBreak(value: string, field: string): string {
 }
 
 export type ChallengeMessageInput = Readonly<{
+  curve?: DerivationProfile["curve"];
   serviceProfileId: string;
   applicationId: string;
   networkId: string;
@@ -46,7 +46,7 @@ export function buildChallengeMessage(input: ChallengeMessageInput): string {
     throw new IdentityError("Challenge nonce must be 32 hex-encoded bytes.", "invalid-request");
   }
   return [
-    CHALLENGE_DOMAIN,
+    input.curve === "falcon512" ? FALCON_CHALLENGE_DOMAIN : CHALLENGE_DOMAIN,
     assertNoLineBreak(input.serviceProfileId, "serviceProfileId"),
     assertNoLineBreak(input.applicationId, "applicationId"),
     assertNoLineBreak(input.networkId, "networkId"),
@@ -63,7 +63,7 @@ export type WalletIdentityInput = Readonly<{
 }>;
 
 export type CanonicalWalletIdentity = Readonly<{
-  curve: "ed25519";
+  curve: DerivationProfile["curve"];
   codecId: string;
   address: string;
   addressNormalized: string;
@@ -83,6 +83,7 @@ export type CanonicalWalletIdentity = Readonly<{
 export function canonicalWalletIdentity(
   codec: IdentityCodec,
   input: WalletIdentityInput,
+  curve: DerivationProfile["curve"] = "ed25519",
 ): CanonicalWalletIdentity {
   let publicKeyBytes: Uint8Array;
   try {
@@ -96,8 +97,9 @@ export function canonicalWalletIdentity(
     );
   }
 
-  if (publicKeyBytes.byteLength !== ED25519_PUBLIC_KEY_BYTES) {
-    throw new IdentityError("Ed25519 public keys must be 32 bytes.", "invalid-public-key");
+  const keyBytes = curve === "falcon512" ? 897 : 32;
+  if (publicKeyBytes.byteLength !== keyBytes) {
+    throw new IdentityError(`${curve} public keys must be ${keyBytes} bytes.`, "invalid-public-key");
   }
 
   const address = codec.encodeAddress(publicKeyBytes);
@@ -110,7 +112,7 @@ export function canonicalWalletIdentity(
   }
 
   return Object.freeze({
-    curve: "ed25519" as const,
+    curve,
     codecId: codec.id,
     address,
     addressNormalized: address.toLowerCase(),
@@ -121,7 +123,7 @@ export function canonicalWalletIdentity(
 
 /**
  * Verifies a challenge signature using the exact convention the derivation core
- * produces: Ed25519 over the raw UTF-8 challenge bytes, as emitted by
+ * produces over the raw UTF-8 challenge bytes, as emitted by
  * `signExactMessageUnsafe`.
  */
 export function verifyChallengeSignature(
@@ -129,14 +131,8 @@ export function verifyChallengeSignature(
   message: string,
   signature: string,
 ): boolean {
-  const normalized = signature.trim().toLowerCase();
-  if (!hex128.test(normalized)) {
-    return false;
+  if (identity.curve === "falcon512") {
+    return verifyAccountSignature(identity.curve, identity.publicKeyBytes, message, signature);
   }
-
-  try {
-    return ed25519.verify(hexToBytes(normalized), utf8(message), identity.publicKeyBytes);
-  } catch {
-    return false;
-  }
+  return identity.curve === "ed25519" && retiredAccountKeys.verifyChallenge(signature, message, identity.publicKeyBytes);
 }

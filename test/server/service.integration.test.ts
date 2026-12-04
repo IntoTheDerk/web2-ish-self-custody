@@ -1,3 +1,4 @@
+import "../support/withHistoricalAccountKeys.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { kalvoraEd25519ExternalSalt } from "../../src/chains/kalvora.js";

@@ -8,6 +8,7 @@
  */
 export {
   ACCOUNT_CHANGE_DOMAIN,
+  FALCON_ACCOUNT_CHANGE_DOMAIN,
   accountChangeActions,
   buildAccountChangeMessage,
   normalizeEmail,
@@ -24,6 +25,13 @@ export {
 export type { AccountWalletMode, AccountWalletSetup } from "./accountWallet.js";
 export { DerivationError } from "./errors.js";
 export type { DerivationErrorCode } from "./errors.js";
+export {
+  generateFalconRecoverySeed,
+  signInFalcon512Codec,
+  signInFalcon512ExternalSalt,
+  withFalconRecoveryKey,
+} from "./falconAccount.js";
+export type { FalconRecoveryKey } from "./falconAccount.js";
 export {
   MAXIMUM_PASSWORD_BYTES,
   MINIMUM_PASSWORD_CHARACTERS,
