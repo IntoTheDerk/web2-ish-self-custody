@@ -5,6 +5,54 @@ published to npm, and consumers pin a reviewed commit SHA (see the
 [README](README.md#install)). Entries are drawn from the annotated tag messages
 and the commit history.
 
+## v0.18.0-alpha.0 — 2026-12-03 (alpha pre-release)
+
+Registered Kalvora wallets use the optional `kalvora.js@0.0.2-alpha.1` peer.
+The new `chains/kalvora-falcon` entry point derives or encrypts a Falcon HD v2
+root and signs in a one-operation browser worker. `chains/kalvora-intent` supports
+review of single-key registration, sponsored registration and Coin payments.
+An identity service can enable migration 15 for proof-checked enrollment and
+revisioned ciphertext storage alongside existing accounts. The host pins the deployment,
+submits signed bytes and confirms finalized receipts.
+
+Several recovery codes per wallet vault (additive). A new v2 envelope,
+`web2-ish-self-custody-wallet-vault-v2`, holds 1 to 10 recovery slots over the
+same data key instead of v1's single recovery wrapper. v1 is unchanged: what
+its functions produce and accept is the same, and no existing vector moves.
+
+- New: `createWalletVaultWithRecoveryCodes`,
+  `createRandomAccountWalletWithRecoveryCodes`,
+  `upgradeWalletVaultRecoveryCodes`, `replaceWalletVaultRecoveryCodes`,
+  `removeWalletVaultRecoveryCode`, `rewrapWalletVaultPasswordV2`,
+  `generateRecoveryCodes`, `recoveryCodeHint`, `recoveryCodeHints`,
+  `parseWalletVaultV1`, `parseWalletVaultV2`, `WALLET_VAULT_FORMAT_V2`,
+  `MAX_RECOVERY_CODES`, `DEFAULT_RECOVERY_CODE_COUNT`, and the types
+  `WalletVaultV2`, `AnyWalletVault`, `RecoverySlot`.
+- `openWalletVaultWithPassword`, `openWalletVaultWithRecoveryCode` and
+  `parseWalletVault` accept both formats. `parseWalletVault` now returns
+  `AnyWalletVault`; a caller that needs v1 only uses `parseWalletVaultV1`.
+- v2 keeps its data key across changes, so a password change leaves every code
+  working and the set can be replaced with any one code. Each slot stores its
+  code's first four characters as a public hint and authenticates it.
+- The identity service stores and serves either format in `random-vault` mode.
+  No migration: the vault column is JSON.
+- The codes are spare keys, not one-time codes, and an older copy of a vault
+  still opens with a code retired later. See SECURITY.md and
+  docs/PROTOCOL.md#wallet-vault-envelope-v2.
+
+## v0.17.1-alpha.0 — unpublished patch candidate
+
+- Refresh Vitest to 4.1.12 and its locked development dependencies to resolve
+  current tooling advisories; production dependencies remain unchanged.
+
+- The historical Ed25519 entry point supports `kalvora.js` versions
+  `0.0.1-alpha.1`, `0.0.1-alpha.2`, `0.0.1-alpha.3` and `0.0.2-alpha.1`.
+  Development verification pins `0.0.2-alpha.1`. Packed consumer tests
+  reproduce the historical identity with each supported peer.
+- On v47 Stablenet, Web2ish signed a self-funded registration, a first Coin
+  payment and a sponsored registration. A safe-send to an unregistered wallet
+  returned `INVALID_SAFE_SEND`. [Rehearsal results](https://github.com/IntoTheDerk/web2-ish-self-custody/pull/47)
+
 ## v0.17.0-alpha.0 — 2026-10-31 (alpha pre-release)
 
 Sign-in key binding time (additive). New column

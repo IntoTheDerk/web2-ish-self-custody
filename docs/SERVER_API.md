@@ -2,6 +2,57 @@
 
 Operator and integrator reference for `web2-ish-self-custody/server`.
 
+## Registered Kalvora wallets
+
+To attach a Falcon wallet to an existing signed-in account, configure
+`falconWallets: { deploymentId, storeVault: true }` and run `service.migrate()`.
+Use the lowercase hex of the SDK's 32-byte V2 chain ID for the deployment whose
+block-zero hash the host independently pinned. Omit `storeVault` for a
+descriptor-only service. Migration 15 adds separate account associations and
+short-lived challenges. Each address retains its full case-sensitive Base58
+encoding. The account's original sign-in key, recovery and wallet records
+remain accessible through their existing routes.
+
+All routes below use the identity router's usual session and origin checks.
+
+| Method and route (under `/identity`) | Request and result |
+| --- | --- |
+| `POST /falcon-wallets/challenges` | Send `{ descriptor, expectedRevision, vaultDigest }`. Use revision 0 for enrollment. Compute the digest with `falconVaultDigest(vault)`, or use `null` for descriptor-only storage. Returns a challenge. A new challenge supersedes that session's previous one for this deployment. |
+| `PUT /falcon-wallets` | Send `{ challengeId, accountSignature, falconSignature, vault }`. Encode both signatures as lowercase hex. Use the exact encrypted envelope covered by the challenge or `null`. Returns `{ descriptor, revision, vault }`. |
+| `GET /falcon-wallets` | Lists up to 50 public descriptor/revision pairs in `wallets`. Continue after the last returned address with `?after=<address>`. |
+| `GET /falcon-wallets?address=<address>` | Returns the account's stored descriptor, revision and envelope for this deployment. A missing association returns 404. |
+
+Check the returned account UUID, service profile, chain ID, full descriptor,
+expiry, expected revision and envelope digest against the user's approved
+enrollment. Sign `falconEnrollmentMessage(challenge)` with the account's
+currently enrolled Ed25519 key. Use the Falcon worker's `sign-enrollment`
+operation for the second signature. These helpers are exported from
+`web2-ish-self-custody/chains/kalvora-falcon`. The service verifies both proofs,
+derives the address again, and consumes the challenge with a revision-checked
+write. A password rewrap uses the current revision and a freshly authorized
+challenge for the same descriptor. A saved envelope cannot be cleared by a
+subsequent descriptor-only request.
+
+To store an encrypted backup, unlock the exact envelope being submitted while
+making its Falcon proof. After a password rewrap, pass the replacement envelope
+and its new password or a retained recovery code.
+
+```ts
+const falconSignature = await runFalconOperation({
+  operation: "sign-enrollment",
+  accountId, deploymentId, expected: enrolledDescriptor, challenge,
+  wallet: { accountId, vault: proposedVault, unlock: { recoveryCode } },
+  enrollmentVault: proposedVault,
+});
+```
+
+Keep the same locally backed-up wallet while a write is pending. Reconcile a
+dropped reply with the exact-address GET before requesting another challenge.
+Another signed-in device can download the envelope and verify its address with
+local unlock material. The host chooses a default wallet after that recovery
+check and chain registration. Setting `allowWrites: false` on the deployment
+keeps both read routes available during rollback.
+
 This module is the server half of any service-salted derivation profile. It owns
 one immutable 32-byte public salt per service, publishes the pinned KDF
 parameters, verifies signatures over single-use challenges, and issues opaque
@@ -108,8 +159,9 @@ hold the password, and the password is the only high-entropy input.
 - **Under a chain wallet profile** the enrolled key is the wallet. An attacker
   with a full dump has exactly what any holder of the public address already
   has: the ability to run an offline guessing attack against a known public key.
-- **Under the sign-in profile** the enrolled key is a sign-in key, and the
-  database holds nothing about the wallet. The wallet's master seed is an
+- **Under the sign-in profile** the enrolled key authenticates the account.
+  With registered Falcon wallets enabled, the database also holds the descriptors
+  users enroll and any ciphertext they authorize for storage. A deterministic wallet can use an
   application secret of the same scrypt output under a different HKDF domain
   ([protocol](PROTOCOL.md#part-3--the-sign-in-profile)), so neither the sign-in public
   key nor any number of its signatures yields it. The offline attack remains:
@@ -1941,6 +1993,7 @@ type IdentityServiceConfig = {
   requireVerifiedEmail?: boolean;
   storeSessionClientHashes?: boolean;
   walletMode?: "service-deterministic" | "per-account-deterministic" | "random-vault";
+  falconWallets?: { deploymentId: string; storeVault?: boolean; allowWrites?: boolean };
   accountSecurity?: {
     signInKeyRotation?: boolean;
     recoveryKeys?: boolean;
@@ -2332,8 +2385,8 @@ any INSERT into `<p>_account_resets` of kind `email` without an
 **Cannot:** recover, derive, reconstruct, decrypt, or sign with any user's
 enrolled key or wallet without that user's password or, in `random-vault` mode,
 recovery code. No material capable of producing one without them is present, and
-no amount of database access creates it. Under the sign-in profile the database
-does not even say which wallet a user has. Nor can they mint a usable session token from the
+no amount of database access creates it. A Falcon enrollment links its public
+address to the account. They also cannot mint a usable session token from the
 stored hashes, read a plaintext email verification code, or, from a read alone,
 recover a live account reset code: it is 80 bits, and only its SHA-256 is
 stored, which cannot be searched within the code's 15 minutes.

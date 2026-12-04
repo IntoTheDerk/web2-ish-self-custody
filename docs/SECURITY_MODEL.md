@@ -126,7 +126,8 @@ service learning the password or being able to compute a key.
 The loss and change rows are about a wallet: the key a chain wallet profile derives, or a wallet derived from an application secret. For a sign-in key, the key of the [sign-in profile](#sign-in-profile), the same events lose or change the key that signs in to the service, which a rotation (while the old password is known) or a recovery key, an emailed reset code or a signed-in reset (afterwards) replaces at the service, if the deployment enables them; neither recovers the old key or anything derived from it. A sign-in key holds no funds.
 
 - Forgotten password or username: permanent wallet loss, unless the wallet was enrolled in a wallet vault beforehand and its recovery code is still held.
-- Lost vault password and lost recovery code: permanent wallet loss.
+- Lost vault password and lost recovery code: permanent wallet loss. For a v2 vault, that means the password and every code in its set.
+- Retired or replaced recovery code: it stops opening the current envelope only. A copy of the vault from before the change still opens with it.
 - Password or username change during deterministic derivation: different wallet identity; no automatic account update.
 - Profile/context change: different wallet identity.
 - External salt loss, rotation, or substitution: different wallet identity.
@@ -154,7 +155,7 @@ The loss and change rows are about a wallet: the key a chain wallet profile deri
 
 | property | consequence |
 | --- | --- |
-| Not a wallet | The service stores the sign-in key's public key and receives its signatures, and nothing about the wallet. A sign-in key holds no funds, but it is lost exactly when the credentials are, and a wallet derived from an application secret of the same run is lost with it unless the application keeps its own encrypted backup of the master seed. |
+| Sign-in and wallet records | Ordinary sign-in stores the public sign-in key and receives its signatures. Opt-in Falcon enrollment also links the account to its public wallet descriptor and can store its encrypted envelope. Recovering the sign-in account does not decrypt that envelope. |
 | Still a password oracle | The sign-in public key is a password verifier at scrypt cost, like a wallet public key; the sign-in profile v2 raises that cost four times ([offline guessing cost](#offline-guessing-cost)). Anyone holding the service's database can guess offline, and a correct guess gives the password, and with it every key of the run: the sign-in key, every application secret, and the wallet derived from one. |
 | A published wallet address is an oracle too | Once a wallet's address is public, anyone who also knows the username and the public salt can guess offline with no service data at all, and a hit gives the sign-in key as well as the wallet. Only high-entropy, password-manager-generated passwords resist either attack. |
 | Independent branches | The sign-in key and the application secrets are HKDF-SHA256 outputs of the same scrypt output under different public domain strings. Neither the sign-in key nor its signatures give a secret, and a secret does not give the sign-in key. |
