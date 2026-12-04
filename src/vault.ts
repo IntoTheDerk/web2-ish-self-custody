@@ -251,7 +251,7 @@ async function aesKey(raw: Uint8Array, usage: KeyUsage): Promise<CryptoKey> {
   return globalThis.crypto.subtle.importKey("raw", raw as BufferSource, "AES-GCM", false, [usage]);
 }
 
-async function seal(
+export async function seal(
   key: Uint8Array,
   plaintext: Uint8Array,
   aad: Uint8Array,
@@ -267,7 +267,7 @@ async function seal(
   return Object.freeze({ ivHex: bytesToHex(iv), ciphertextHex: bytesToHex(ciphertext) });
 }
 
-async function open(
+export async function open(
   key: Uint8Array,
   box: SealedBox,
   aad: Uint8Array,
@@ -292,7 +292,7 @@ async function open(
   }
 }
 
-async function recoveryKey(
+export async function recoveryKey(
   code: string,
   salt: Uint8Array,
   info: string = RECOVERY_INFO,
@@ -324,7 +324,7 @@ async function recoveryKey(
 }
 
 /** Stretched at the profile's own scrypt cost, because a password is not full entropy. */
-async function passwordKey(
+export async function passwordKey(
   password: Uint8Array,
   salt: Uint8Array,
   kdf: WalletVault["password"]["kdf"],
@@ -409,7 +409,7 @@ async function sealVault(params: {
   }
 }
 
-async function sealPassword(
+export async function sealPassword(
   dataKey: Uint8Array,
   password: Uint8Array,
   kdf: WalletVault["password"]["kdf"],

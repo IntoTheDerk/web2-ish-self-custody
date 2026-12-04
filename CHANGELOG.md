@@ -7,6 +7,14 @@ and the commit history.
 
 ## v0.18.0-alpha.0 — unpublished candidate
 
+Registered Kalvora wallets use the optional `kalvora.js@0.0.2-alpha.1` peer.
+The new `chains/kalvora-falcon` entry point derives or encrypts a Falcon HD v2
+root and signs in a one-operation browser worker. `chains/kalvora-intent` supports
+review of single-key registration, sponsored registration and Coin payments.
+An identity service can opt into proof-checked enrollment and revisioned
+ciphertext storage alongside existing accounts. The host pins the deployment,
+submits signed bytes and confirms finalized receipts.
+
 Several recovery codes per wallet vault (additive). A new v2 envelope,
 `web2-ish-self-custody-wallet-vault-v2`, holds 1 to 10 recovery slots over the
 same data key instead of v1's single recovery wrapper. v1 is unchanged: what

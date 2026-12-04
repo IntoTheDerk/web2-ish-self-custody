@@ -41,6 +41,7 @@ import type {
   VerifiedReauthentication,
 } from "./types.js";
 import type { AnyWalletVault } from "../vault.js";
+import type { FalconWalletService } from "./falconWallets.js";
 
 /**
  * A session, or, with the `secondFactor` option and an account that needs it,
@@ -105,9 +106,12 @@ export type ResetCompletionResult = SessionOrSecondFactor<ResetFields>;
  * wallet never reaches the service; the sign-in profile is refused in
  * `random-vault` mode. Methods and types keep their wallet names
  * (`listWallets`, `IdentityWallet`) either way.
+ * The optional `falconWallets` service stores separate registered-wallet
+ * descriptors and, with explicit vault storage enabled, client ciphertext.
  */
 export interface IdentityService<SecondFactor extends boolean = false> {
   readonly config: ResolvedIdentityServiceConfig;
+  readonly falconWallets?: FalconWalletService;
 
   /** Applies pending migrations. Safe to call concurrently and repeatedly. */
   migrate(): Promise<readonly number[]>;

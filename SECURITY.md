@@ -4,6 +4,20 @@
 
 This package is an unaudited pre-1.0 implementation. Do not represent it as audited or production-qualified.
 
+## Registered Falcon wallets
+
+The trusted client checks the account UUID and full descriptor on restore.
+Each Falcon operation owns a dedicated worker for the lifetime of the SDK key.
+The host supplies an independently trusted chain ID, shows the complete intent
+in trusted UI and checks the finalized receipt before recording a payment.
+Browser-origin script integrity is essential because a script running alongside
+the wallet UI can read inputs or change the confirmation it presents.
+
+The service can store an authenticated backup only when ciphertext storage is
+enabled. A recovery code needs the matching envelope. A copy of the encrypted
+vault permits offline password guessing. The account recovery key authorizes
+account recovery and confers no ability to decrypt a Falcon root.
+
 ## The codec trust boundary
 
 An `IdentityCodec` is supplied by a chain package, and the core and the identity

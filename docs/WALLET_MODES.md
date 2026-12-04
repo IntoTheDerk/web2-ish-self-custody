@@ -1,5 +1,51 @@
 # Account wallet modes
 
+## Registered Kalvora wallets
+
+Keep the account's enrolled Ed25519 key for login. A Falcon wallet is a
+separate association with the account UUID and deployment. Choose how to
+recover the Falcon root when the user enrolls.
+
+| Recovery source | Creation | What to keep |
+| --- | --- | --- |
+| Random root | Call `runFalconOperation({ operation: "create-vault", accountId, password })`. The worker creates 64 random bytes and encrypts them locally. | The encrypted envelope and either its password or one of the separately delivered recovery codes |
+| Deterministic root | Request `FALCON_APPLICATION_SECRET_LABEL` under the original account profile and dispatch the 32-byte secret to the worker. | The complete descriptor, original enrollment name, secret label, profile, salt, application/network labels, password and any OPRF setup |
+
+To enroll a deterministic wallet from an existing sign-in flow, dispatch while
+the application secret is in scope. Await the worker after the synchronous callback.
+
+```ts
+import { withDerivedWallet } from "web2-ish-self-custody";
+import {
+  FALCON_APPLICATION_SECRET_LABEL, runFalconOperation, type FalconDescriptor,
+} from "web2-ish-self-custody/chains/kalvora-falcon";
+
+let pending!: Promise<FalconDescriptor>;
+await withDerivedWallet(enrolledDerivationInputs, (signIn, secrets) => {
+  if (signIn.identity.publicKey !== enrolledSignInPublicKey) throw new Error("Wrong credential");
+  pending = runFalconOperation({
+    operation: "derive", applicationSecret: secrets.get(FALCON_APPLICATION_SECRET_LABEL)!,
+  });
+}, { applicationSecrets: [FALCON_APPLICATION_SECRET_LABEL] });
+const descriptor = await pending;
+```
+
+Use `create-vault` with the same application secret to preserve a deterministic
+root through an upcoming password or sign-in-key change. Use the enrolled
+variant, hash and account index and compare the complete descriptor before
+saving. A password reset alone can restore account access while leaving the
+original wallet locked. Each backup code unlocks the matching encrypted envelope.
+
+For an existing account, keep the old wallet selected while enrolling the new
+address. Record the full descriptor and keep a local backup before requesting
+the two enrollment proofs. Recover from a fresh browser profile and compare
+the full address before selecting it for deposits. After a dropped response,
+read back the saved revision and descriptor before retrying. Use a separate
+history per deployment and address. Allocation of old assets or permissions
+requires an explicit chain or operator process. [Account enrollment routes](SERVER_API.md)
+
+## Identity wallet modes
+
 These wallets can serve as signing identities without holding funds. The
 platform keeps its own account UUID, maps it to the current signing key, and
 pays transaction fees through its own transaction integration. This SDK does

@@ -245,11 +245,20 @@ export function resolveIdentityServiceConfig(
     );
   }
   const secondFactor = resolveSecondFactor(config.secondFactor);
+  const falcon = config.falconWallets;
+  if (falcon !== undefined && (falcon === null || typeof falcon !== "object" ||
+      typeof falcon.deploymentId !== "string" || !/^[0-9a-f]{64}$/u.test(falcon.deploymentId) ||
+      (falcon.storeVault !== undefined && typeof falcon.storeVault !== "boolean") ||
+      (falcon.allowWrites !== undefined && typeof falcon.allowWrites !== "boolean") ||
+      Object.keys(falcon).some((key) => !["deploymentId", "storeVault", "allowWrites"].includes(key)))) {
+    throw new IdentityError("Invalid Falcon wallet deployment options.", "invalid-service-profile");
+  }
   const emailVerificationCodeFormat = resolveEmailVerificationCodeFormat(
     config.emailVerificationCodeFormat,
   );
   return Object.freeze({
     walletMode,
+    ...(falcon === undefined ? {} : { falconWallets: Object.freeze({ ...falcon }) }),
     serviceProfileId: config.serviceProfileId,
     profile,
     applicationId: config.applicationId,
