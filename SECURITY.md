@@ -4,6 +4,20 @@
 
 This package is an unaudited pre-1.0 implementation. Do not represent it as audited or production-qualified.
 
+## Registered Falcon wallets
+
+The trusted client checks the account UUID and full descriptor on restore.
+Each Falcon operation owns a dedicated worker for the lifetime of the SDK key.
+The host supplies an independently trusted chain ID, shows the complete intent
+in trusted UI and checks the finalized receipt before recording a payment.
+Browser-origin script integrity is essential because a script running alongside
+the wallet UI can read inputs or change the confirmation it presents.
+
+The service can store an authenticated backup only when ciphertext storage is
+enabled. A recovery code needs the matching envelope. A copy of the encrypted
+vault permits offline password guessing. The account recovery key authorizes
+account recovery and confers no ability to decrypt a Falcon root.
+
 ## The codec trust boundary
 
 An `IdentityCodec` is supplied by a chain package, and the core and the identity
@@ -152,6 +166,12 @@ These are intentional properties, not bugs:
   consuming application owns the strength policy when a password is chosen
 - forgotten credentials are not recoverable by this package, except through the
   recovery code of a wallet vault created before they were forgotten
+- the recovery codes of a v2 vault are spare keys, not one-time codes: using one
+  does not spend it, and each one alone opens the wallet
+- removing or replacing a recovery code changes only the envelope it is applied
+  to; an older copy of the vault that someone kept still opens with the old code
+- a v2 recovery slot stores its code's first four characters as a public hint,
+  which discloses 20 of the code's 256 bits
 - credential, profile, or codec changes derive a different wallet or a different
   address for the same key
 - JavaScript strings cannot be reliably zeroized

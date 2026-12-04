@@ -1,5 +1,51 @@
 # Account wallet modes
 
+## Registered Kalvora wallets
+
+Keep the account's enrolled Ed25519 key for login. A Falcon wallet is a
+separate association with the account UUID and deployment. Choose how to
+recover the Falcon root when the user enrolls.
+
+| Recovery source | Creation | What to keep |
+| --- | --- | --- |
+| Random root | Call `runFalconOperation({ operation: "create-vault", accountId, password })`. The worker creates 64 random bytes and encrypts them locally. | The encrypted envelope and either its password or one of the separately delivered recovery codes |
+| Deterministic root | Request `FALCON_APPLICATION_SECRET_LABEL` under the original account profile and dispatch the 32-byte secret to the worker. | The complete descriptor, original enrollment name, secret label, profile, salt, application/network labels, password and any OPRF setup |
+
+To enroll a deterministic wallet from an existing sign-in flow, dispatch while
+the application secret is in scope. Await the worker after the synchronous callback.
+
+```ts
+import { withDerivedWallet } from "web2-ish-self-custody";
+import {
+  FALCON_APPLICATION_SECRET_LABEL, runFalconOperation, type FalconDescriptor,
+} from "web2-ish-self-custody/chains/kalvora-falcon";
+
+let pending!: Promise<FalconDescriptor>;
+await withDerivedWallet(enrolledDerivationInputs, (signIn, secrets) => {
+  if (signIn.identity.publicKey !== enrolledSignInPublicKey) throw new Error("Wrong credential");
+  pending = runFalconOperation({
+    operation: "derive", applicationSecret: secrets.get(FALCON_APPLICATION_SECRET_LABEL)!,
+  });
+}, { applicationSecrets: [FALCON_APPLICATION_SECRET_LABEL] });
+const descriptor = await pending;
+```
+
+Use `create-vault` with the same application secret to preserve a deterministic
+root through an upcoming password or sign-in-key change. Use the enrolled
+variant, hash and account index and compare the complete descriptor before
+saving. A password reset alone can restore account access while leaving the
+original wallet locked. Each backup code unlocks the matching encrypted envelope.
+
+For an existing account, keep the old wallet selected while enrolling the new
+address. Record the full descriptor and keep a local backup before requesting
+the two enrollment proofs. Recover from a fresh browser profile and compare
+the full address before selecting it for deposits. After a dropped response,
+read back the saved revision and descriptor before retrying. Use a separate
+history per deployment and address. Allocation of old assets or permissions
+requires an explicit chain or operator process. [Account enrollment routes](SERVER_API.md)
+
+## Identity wallet modes
+
 These wallets can serve as signing identities without holding funds. The
 platform keeps its own account UUID, maps it to the current signing key, and
 pays transaction fees through its own transaction integration. This SDK does
@@ -209,6 +255,79 @@ Losing both the password and recovery code loses access to this wallet. A
 platform login or password reset cannot decrypt it. Rewrapping requires a
 recovery code to create the replacement recovery wrapper; a user who lost their
 code but knows the password can generate a new code with `generateRecoveryCode`.
+
+### A set of recovery codes
+
+`createRandomAccountWalletWithRecoveryCodes` seals the same random wallet in a
+v2 vault and returns a set of codes (5 by default, 10 at most) instead of one.
+Any code opens the wallet. With v2, `rewrapWalletVaultPasswordV2` changes the
+password and leaves every code working, `replaceWalletVaultRecoveryCodes`
+issues a fresh set from the password or any one code, and
+`removeWalletVaultRecoveryCode` retires a single code by its hint.
+`upgradeWalletVaultRecoveryCodes` moves a stored v1 vault onto a set. Each of
+these returns a new envelope to verify locally and upload with
+`PUT /identity/wallet-vault` exactly as above; the service accepts both formats.
+
+The codes are spare keys, not one-time codes, and an old copy of the vault
+still opens with a code retired later. See the
+[README](../README.md#several-recovery-codes-vault-v2).
+
+## Mutable login names and a stable wallet
+
+For an account whose email, public username and password may change, prefer a
+persistent vault over deriving its wallet anew at every sign-in:
+
+- Keep one permanent platform account UUID. Treat email addresses and public
+  usernames as verified lookup aliases for that account, not key material.
+- Generate a random wallet once for a new account. The vault generates its own
+  random password-wrapper salt; two accounts choosing the same password do not
+  share a wallet or an encryption key. A UUID identifies the account but does
+  not replace random salt bytes.
+- Keep the SDK's `usernameNormalized` / setup `normalizedUsername` immutable.
+  It is an enrollment identifier, not a mutable display name. A host may choose
+  an opaque identifier at enrollment and maintain its login aliases separately.
+  A legacy identifier that happens to look like an email must remain unchanged
+  when the contact email changes. The SDK's separate `email` field is not a
+  derivation input.
+- Keep a vault's `normalizedUsername` header unchanged too: it is authenticated
+  encryption metadata. Editing that JSON field invalidates the envelope. An
+  application must bind the historical header, profile, context and wallet key
+  to the permanent account, rather than compare it to today's login alias.
+- Change passwords by rewrapping and persisting the same vault with a revision
+  check. Change aliases through a separately authorized account operation with
+  fresh proof and email verification. Update aliases, invalidate stale grants
+  and sessions, and record the change atomically in the host application.
+
+On another device, resolve the alias to the same account, authorize a vault read
+as described above, decrypt locally and prove possession of the enrolled key.
+Never publish vaults by email/username, trust a caller-supplied account UUID, or
+fall back to creating a wallet when decryption fails. Email verification grants
+access to ciphertext only; it is not permission to replace a wallet or bypass its
+unlocking secret. Hosts needing password-only fresh-device authentication can
+instead enroll a separate sign-in key and keep the wallet encrypted behind that
+session; see [the sign-in pattern](INTEGRATION.md#a-sign-in-key-separate-from-the-wallet).
+
+### Existing deterministic accounts
+
+`createWalletVaultFromCredentials` seals the existing derived signing seed and
+preserves its address. Before accepting a migration, locally open that envelope,
+check its address and public key against the enrolled wallet, and submit fresh
+proof for that same account. Commit the envelope and explicit access-mode change
+atomically; keep the old flow usable if the commit fails. Subsequent sign-in must
+open the saved vault instead of deriving again from the new alias or password.
+This is an application migration, not a configuration switch on a populated SDK
+identity-service namespace. `createRandomAccountWallet` creates a new key and
+must not be used to migrate an existing wallet.
+
+Keep the participant UUID, wallet identity, credentials and ballot ownership
+unchanged during this migration. Back up the encrypted vault as well as the
+recovery code; a kit containing only a code is insufficient for offline recovery.
+
+Migration does **not** revoke the original deterministic credentials. They can
+still reconstruct the original key, just as an old vault copy can still be opened
+by its old password. If those credentials or the key are compromised, preserving
+the same wallet cannot revoke the attacker's key; perform an explicit key and
+asset/authorization migration instead. Changing a login alias is not key revocation.
 
 ## Security and deployment boundaries
 

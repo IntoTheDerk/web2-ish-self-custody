@@ -10,7 +10,7 @@ deterministic keys or random keys protected by an encrypted vault.
 
 > **Security warning:** anyone who knows a public identity and its public salt can test password guesses offline. Deterministic password-derived custody is not equivalent to a randomly generated wallet seed. Use only high-entropy, password-manager-generated credentials and complete an independent security review before funded use.
 
-> **Alpha pre-release (`0.10.0-alpha.x`).** The bundled Kalvora chain is provided by the kalvora.js SDK; supported versions are exactly `0.0.1-alpha.1` and `0.0.1-alpha.2`, with development tests pinned to `0.0.1-alpha.2`. The Kalvora chain surface (its exports, profile, and vectors) may change between alpha releases. The package has not received an independent cryptographic audit; complete an independent security review before funded use.
+> **Kalvora registered wallets in v0.18.0-alpha.0.** Existing accounts can keep their sign-in credentials and enroll a Falcon wallet for the registered-wallet network. Use `kalvora.js@0.0.2-alpha.1` and pin the deployment's genesis before signing. [Registration and first payment](docs/INTEGRATION.md#register-a-falcon-wallet-and-make-a-payment)
 
 ## Contents
 
@@ -77,12 +77,10 @@ The package has two halves:
   public salt such a derivation needs, verifies signatures over single-use
   challenges, and issues sessions.
 
-The core knows nothing about any blockchain; a chain plugs into it. **Kalvora**
-is the bundled chain, at `web2-ish-self-custody/chains/kalvora`. It is provided
-by [kalvora.js](https://github.com/IntoTheDerk/kalvora.js), the Kalvora SDK: a
-password wallet here is exactly the wallet kalvora.js derives from the same
-seed, via standard SLIP-0010 at SLIP-44 coin type 5258. See
-[Kalvora and kalvora.js](docs/INTEGRATION.md#kalvora-and-kalvorajs).
+The Kalvora integration uses a dedicated browser worker for Falcon key creation,
+recovery and signing. A host can link a new wallet to an existing account and
+keep the earlier wallet available with its original history. The historical
+Ed25519 helper continues to derive SLIP-0010 keys at coin type 5258.
 
 ## How it works
 
@@ -185,33 +183,38 @@ Pin a full 40-character commit SHA rather than a branch or a tag name. The
 package builds itself through its `prepare` script during the Git install.
 Node 22 or later is required.
 
-To use the Kalvora chain, also install
-[kalvora.js](https://github.com/IntoTheDerk/kalvora.js), pinned to either supported
-version: `0.0.1-alpha.1` or `0.0.1-alpha.2`. Development tests use `0.0.1-alpha.2`:
+Install the optional Kalvora peer in applications that use registered wallets.
+The reviewed SDK for validator v47 (header `200044`) is published on npm.
 
 ```json
 {
   "dependencies": {
     "web2-ish-self-custody": "git+https://github.com/IntoTheDerk/web2-ish-self-custody.git#<reviewed-commit-sha>",
-    "kalvora.js": "0.0.1-alpha.2"
+    "kalvora.js": "0.0.2-alpha.1"
   }
 }
 ```
 
-kalvora.js is an **optional** peer dependency: only
-`web2-ish-self-custody/chains/kalvora` imports it (its `kalvora.js/wallet`
-entry, which has no network or protobuf code). The core, the vault, and the
-server do not need it.
+The historical Ed25519 entry point also supports SDK versions
+`0.0.1-alpha.1`, `.2` and `.3`. Applications using only sign-in, legacy vaults
+and ordinary identity routes can omit the chain peer. A server accepting Falcon
+enrollment proofs needs the current SDK.
 
 | entry point | contents |
 | --- | --- |
 | `web2-ish-self-custody` | the chain-agnostic core, the sign-in profile, and the wallet vault |
-| `web2-ish-self-custody/chains/kalvora` | the Kalvora codec, profile, key derivation, and the wallet of a master seed (needs kalvora.js) |
+| `web2-ish-self-custody/chains/kalvora-falcon` | browser worker for creating, recovering and using a registered Falcon wallet |
+| `web2-ish-self-custody/chains/kalvora-intent` | review registration and Coin transactions and attach verified proofs to an SDK draft |
+| `web2-ish-self-custody/chains/kalvora` | historical Ed25519 codec, profile and master-seed helpers |
 | `web2-ish-self-custody/server` | the identity service, router, email delivery, and migrations |
 | `web2-ish-self-custody/server/adapters/neon` | `createNeonIdentityService` on its own |
 | `web2-ish-self-custody/server/adapters/node` | `createPgIdentityService` and `nodeRequestListener` on their own |
 
 ## Quick start
+
+For a registered Kalvora wallet, start with [Falcon custody](docs/WALLET_MODES.md#registered-kalvora-wallets)
+and [transaction signing](docs/INTEGRATION.md#register-a-falcon-wallet-and-make-a-payment).
+The example below reproduces the historical Ed25519 sign-in flow.
 
 A derivation takes a profile **object**, not a profile id. The core has no
 profile registry — the chain package is the registry.
@@ -291,10 +294,10 @@ See [the protocol](docs/PROTOCOL.md#application-secrets).
 
 ### A sign-in key separate from the wallet
 
-Under the Kalvora profile the key that signs in to your identity service is the
+Under the historical Kalvora profile the key that signs in to your identity service is the
 user's wallet. To keep them apart, derive under the chain-neutral sign-in
 profile, whose key (`S_` and hex) is what the service enrolls, and open the
-wallet from an application secret of the same run:
+historical Ed25519 wallet from an application secret of the same run:
 
 ```ts
 import { signInEd25519ExternalSalt, withDerivedWallet } from "web2-ish-self-custody";
@@ -318,8 +321,9 @@ plain `Uint8Array` (not a Buffer or other subclass) and refuses an all-zero
 seed, which is what a secret holds after its `withDerivedWallet` scope has
 ended (`invalid-seed`). It works on its own copy and zeroes the wallet key when
 its callback returns. Open the wallet inside the `withDerivedWallet` callback,
-as above. The service then holds the sign-in key and nothing
-about the wallet, but the sign-in public key is still a password oracle, and so
+as above. This sign-in flow sends only the sign-in proof. Opt-in Falcon
+enrollment also shares the public wallet descriptor and, if enabled, its
+encrypted backup. The sign-in public key is still a password oracle, and so
 is the wallet's address once it is public. A password change gives a new
 wallet unless the application keeps its own encrypted backup of the master
 seed. See [the pattern](docs/INTEGRATION.md#a-sign-in-key-separate-from-the-wallet)
@@ -433,6 +437,76 @@ Limits worth stating plainly:
 - Client helpers return vaults without persisting or transmitting them. The
   optional identity service stores encrypted vaults in `random-vault` mode;
   the host supplies access authorization, backups, and recovery-code delivery.
+
+### Several recovery codes (vault v2)
+
+A v1 vault has one recovery code, and every re-seal rebuilds its wrapper, so a
+user who changes the password without the code gets a new one. The v2 envelope
+(since v0.18.0) holds a set of codes, 5 by default and 10 at most. Each code
+wraps the same data key in its own slot, and v2 keeps that data key across
+changes: a new password leaves every code working, and the set can be replaced
+with any one code.
+
+```ts
+import {
+  createWalletVaultWithRecoveryCodes,
+  openWalletVaultWithRecoveryCode,
+  recoveryCodeHints,
+  removeWalletVaultRecoveryCode,
+  replaceWalletVaultRecoveryCodes,
+  rewrapWalletVaultPasswordV2,
+  upgradeWalletVaultRecoveryCodes,
+} from "web2-ish-self-custody";
+
+// A new wallet: show all the codes once, to be kept in separate places.
+const { vault, recoveryCodes } = await createWalletVaultWithRecoveryCodes({
+  profile, context, username, password: vaultPassword, seed,
+});
+
+// Any one code opens the wallet, as often as needed.
+await openWalletVaultWithRecoveryCode(vault, recoveryCodes[2], codec, useWallet);
+
+// A new password touches no code.
+const rotated = await rewrapWalletVaultPasswordV2(vault, { recoveryCode: recoveryCodes[0] }, newVaultPassword);
+
+// Retire one code by its public hint (its first four characters), or replace the set.
+const fewer = removeWalletVaultRecoveryCode(vault, recoveryCodeHints(vault)[1]);
+const fresh = await replaceWalletVaultRecoveryCodes(vault, { password: vaultPassword });
+
+// Move an existing v1 vault onto a code set. Its single code stops working.
+const upgraded = await upgradeWalletVaultRecoveryCodes(storedV1Vault, { password: vaultPassword }, vaultPassword);
+```
+
+| export | purpose |
+| --- | --- |
+| `createWalletVaultWithRecoveryCodes({ profile, context, username, password, seed, recoveryCodeCount? })` | seals a seed into a v2 vault and returns its codes |
+| `createRandomAccountWalletWithRecoveryCodes(setup, profile, password, recoveryCodeCount?)` | the `random-vault` account wallet, sealed as v2 |
+| `upgradeWalletVaultRecoveryCodes(vault, unlock, password, recoveryCodeCount?)` | re-seals a v1 or v2 vault from scratch as v2 with a fresh set; `password` is what the result opens with |
+| `replaceWalletVaultRecoveryCodes(vault, unlock, recoveryCodeCount?)` | replaces every code of a v2 vault; the password is neither needed nor changed |
+| `removeWalletVaultRecoveryCode(vault, hint)` | drops one slot; refuses to remove the last |
+| `rewrapWalletVaultPasswordV2(vault, unlock, newPassword)` | new password, same codes |
+| `generateRecoveryCodes(count?)` / `recoveryCodeHint(code)` / `recoveryCodeHints(vault)` | a set with distinct hints, a code's hint, a vault's hints |
+| `parseWalletVault(value)` / `parseWalletVaultV1` / `parseWalletVaultV2` | strict validation of either format, or of one |
+
+`openWalletVaultWithPassword`, `openWalletVaultWithRecoveryCode` and
+`parseWalletVault` accept both formats. The v1 functions are unchanged and
+refuse a v2 vault.
+
+What the set is and is not:
+
+- The codes are spare keys, not one-time codes. Using one does not spend it, and
+  each is a full key to the wallet, so more codes are more copies to protect.
+- Removing or replacing a code changes the envelope it is applied to. Anyone who
+  kept an older copy of the vault can still open that copy with the old code. A
+  host must stop serving old copies, and a compromised key still needs a
+  separate key migration.
+- Each slot's `hint`, the first four characters of its code, is stored in the
+  clear so a person can tell their codes apart. It discloses 20 of the code's
+  256 bits.
+- Losing the password and every code loses the wallet.
+
+The exact envelope is in
+[docs/PROTOCOL.md](docs/PROTOCOL.md#wallet-vault-envelope-v2).
 
 See [Encrypted-vault integrations](docs/INTEGRATION.md#encrypted-vault-integrations).
 

@@ -47,6 +47,24 @@ jobs:
           -r scripts/requirements-vector-verifier-ci.txt
       - run: npm ci
       - run: npm run verify
+      - name: Verify browser recovery and transaction signing
+        if: matrix.node-version == 24
+        env:
+          W2SC_CHROMIUM: /usr/bin/google-chrome
+        run: node scripts/test-falcon-browser.mjs
+      - name: Install the packed package with each supported Kalvora peer
+        if: matrix.node-version == 24
+        shell: bash
+        run: |
+          artifact="$RUNNER_TEMP/$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
+          for sdk in none 0.0.1-alpha.1 0.0.1-alpha.2 0.0.1-alpha.3 0.0.2-alpha.1; do
+            consumer=$(mktemp -d)
+            args=("$artifact")
+            if [[ "$sdk" != none ]]; then args+=("kalvora.js@$sdk"); fi
+            npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund "${args[@]}"
+            cp scripts/test-installed-package.mjs "$consumer/"
+            node "$consumer/test-installed-package.mjs" "$sdk"
+          done
 
   attribution:
     name: no AI attribution

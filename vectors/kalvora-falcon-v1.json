@@ -1,0 +1,32 @@
+{
+  "description": "Public test credentials and 64-byte roots. Never fund these wallets.",
+  "deterministic": {
+    "profileId": "web2ish-sign-in-ed25519-external-salt-v1",
+    "applicationId": "fixture.example",
+    "networkId": "kal_proto",
+    "username": "alice",
+    "password": "public fixture password",
+    "saltHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "label": "kalvora-falcon-hd-v2-v1",
+    "applicationSecretHex": "cfa191c9d24f449e7d37d3a76527298bd5681cb862b411a0c576293b88cd7895",
+    "rootKdf": "HKDF-SHA512",
+    "hkdfSaltHex": "",
+    "info": "web2ish/kalvora/falcon-hd-v2/root/v1",
+    "source": "application-secret-v1",
+    "rootHex": "4b609e6d91cc6bda5bdd63a91d7635919981bea429c4d72ca6568152bfd26bda098748c5b6690b1bf447365231cf53fa710b590dfcea06d0e688fe19e507fe8a",
+    "scheme": "Kalvora Falcon HD v2",
+    "accountIndex": 0,
+    "variant": 1,
+    "walletHash": 1,
+    "address": "G9v9QZxtPPe6r33kqmfoDCLfgiec36YC7q4jbqpx8Vxo"
+  },
+  "randomRoot": {
+    "source": "random-root-v1",
+    "rootHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "scheme": "Kalvora Falcon HD v2",
+    "accountIndex": 1,
+    "variant": 2,
+    "walletHash": 1,
+    "address": "DpqBUSyRocHyEXA8ULr8hD6xKaQKJ2PEJYMdAMkg6Lf2"
+  }
+}

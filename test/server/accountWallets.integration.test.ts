@@ -3,6 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createRandomAccountWallet, withAccountWallet, openWalletVaultWithPassword, rewrapWalletVaultPassword, signInEd25519ExternalSalt, type AccountWalletSetup } from "../../src/index.js";
 import { kalvoraEd25519ExternalSalt as profile, withKalvoraWalletFromMasterSeed } from "../../src/chains/kalvora.js";
 import { createIdentityService, createIdentityRouter, pgDriver, type IdentityService, type SqlDriver, type SqlRow, type ServiceWalletMode } from "../../src/server/index.js";
+import { executeFalconOperation } from "../../src/chains/kalvoraFalconCustody.js";
+import { FALCON_APPLICATION_SECRET_LABEL } from "../../src/chains/kalvoraFalconFormat.js";
+import { falconEnrollmentMessage, falconVaultDigest, type FalconEnrollmentChallenge } from "../../src/falconEnrollment.js";
 
 declare const process: { readonly env: Readonly<Record<string, string | undefined>> };
 const url = process.env["W2SC_TEST_DATABASE_URL"];
@@ -42,7 +45,7 @@ describe.skipIf(!url)("account wallet modes on PostgreSQL", () => {
   afterAll(async () => {
     if (!client) return;
     for (const prefix of prefixes) {
-      const tables = ["account_resets", "account_recoveries", "account_recovery_keys", "wallet_setups", "wallet_policy", "audit_events", "rate_limits", "email_verifications", "sessions", "auth_challenges", "account_wallets", "accounts", "service_profile_bootstrap", "service_profiles", "schema_migrations"];
+      const tables = ["falcon_wallets", "falcon_challenges", "account_resets", "account_recoveries", "account_recovery_keys", "wallet_setups", "wallet_policy", "audit_events", "rate_limits", "email_verifications", "sessions", "auth_challenges", "account_wallets", "accounts", "service_profile_bootstrap", "service_profiles", "schema_migrations"];
       await client.query(`DROP TABLE IF EXISTS ${tables.map(t => `${prefix}_${t}`).join(", ")} CASCADE`);
       await client.query(`DROP FUNCTION IF EXISTS ${prefix}_reject_immutable_mutation() CASCADE`);
     }
@@ -57,6 +60,58 @@ describe.skipIf(!url)("account wallet modes on PostgreSQL", () => {
       challengeId: challenge.id, signature: await sign(setup, challenge.message) });
     return { setup, registered, identity };
   }
+
+  it("adds a recoverable Falcon wallet to a populated account with independent proofs and revisions", async () => {
+    const { registered, setup } = await register("falcon-user");
+    const serviceConfig = config(prefixes[0]!, "per-account-deterministic");
+    const deploymentId = "ba".repeat(32);
+    const enabled = createIdentityService(sql, { ...serviceConfig, falconWallets: { deploymentId, storeVault: true } });
+    expect(await enabled.migrate()).toEqual([15]);
+    const wallets = enabled.falconWallets!;
+    const accountId = registered.account.id;
+    const token = registered.session.token;
+    const { vault, recoveryCodes } = await executeFalconOperation({
+      operation: "create-vault", password: password.slice(), accountId, options: { variant: 2, walletHash: 6 },
+    });
+    const expected = vault.descriptor;
+    const recovered = { vault, accountId, unlock: { recoveryCode: recoveryCodes[0]! } };
+    const prepare = async (envelope: typeof vault, revision: number) => {
+      const challenge = await wallets.challenge(token, { descriptor: expected, expectedRevision: revision, vaultDigest: falconVaultDigest(envelope) });
+      const accountSignature = await withAccountWallet(setup, profile, password,
+        w => bytesToHex(w.signExactMessageUnsafe(falconEnrollmentMessage(challenge))));
+      const falconSignature = bytesToHex(await executeFalconOperation({ operation: "sign-enrollment", wallet: { ...recovered, vault: envelope },
+        expected, accountId, deploymentId, challenge, enrollmentVault: envelope }));
+      return { challengeId: challenge.challengeId, accountSignature, falconSignature, vault: envelope };
+    };
+    const proof = await prepare(vault, 0);
+    await expect(wallets.save(token, { ...proof, accountSignature: "00".repeat(64) })).rejects.toMatchObject({ code: "invalid-signature" });
+    await expect(wallets.save(token, { ...proof, falconSignature: "00".repeat(1280) })).rejects.toMatchObject({ code: "invalid-signature" });
+    await expect(wallets.save(token, { ...proof, vault: { ...vault, accountId: crypto.randomUUID() } })).rejects.toMatchObject({ code: "invalid-request" });
+    expect(await wallets.save(token, proof)).toEqual({ revision: 1, descriptor: expected, vault });
+    await expect(wallets.save(token, proof)).rejects.toMatchObject({ code: "wallet-conflict" });
+    const stale = await prepare(vault, 0);
+    await expect(wallets.save(token, stale)).rejects.toMatchObject({ code: "wallet-conflict" });
+    const replacement = await executeFalconOperation({ operation: "rewrap", wallet: recovered, expected, newPassword: nextPassword.slice() });
+    const next = await prepare(replacement, 1);
+    const attempts = await Promise.allSettled([wallets.save(token, next), wallets.save(token, next)]);
+    expect(attempts.filter(x => x.status === "fulfilled")).toHaveLength(1);
+    expect(await wallets.list(token)).toEqual([{ descriptor: expected, revision: 2 }]);
+    const login = await enabled.createChallenge("falcon-user", "login");
+    const otherDevice = await enabled.login({ username: "falcon-user", challengeId: login.id, signature: await sign(setup, login.message) });
+    const downloaded = await wallets.get(otherDevice.session.token, expected.address);
+    expect(await executeFalconOperation({ operation: "recover", expected,
+      wallet: { accountId, vault: downloaded.vault!, unlock: { password: nextPassword.slice() } } })).toEqual(expected);
+    expect((await enabled.authenticate(token)).wallets).toEqual([registered.wallet]);
+    const foreign = await register("other-falcon-user");
+    await expect(wallets.get(foreign.registered.session.token, expected.address)).rejects.toMatchObject({ code: "account-not-found" });
+    const readOnly = createIdentityService(sql, { ...serviceConfig, falconWallets: { deploymentId, allowWrites: false } }).falconWallets!;
+    expect((await readOnly.get(token, expected.address)).revision).toBe(2);
+    await expect(readOnly.save(token, next)).rejects.toMatchObject({ code: "invalid-request" });
+    const elsewhere = createIdentityService(sql, { ...serviceConfig, falconWallets: { deploymentId: "42".repeat(32) } }).falconWallets!;
+    expect(await elsewhere.list(token)).toEqual([]);
+    await expect(elsewhere.challenge(token, { descriptor: expected, expectedRevision: 0, vaultDigest: falconVaultDigest(vault) }))
+      .rejects.toMatchObject({ code: "invalid-request" });
+  }, 120_000);
 
   it("persists one random salt before registration, even with concurrent requests", async () => {
     const [a, b] = await Promise.all([deterministic.createChallenge("same-user", "registration"), deterministic.createChallenge("same-user", "login")]);
@@ -158,4 +213,47 @@ describe.skipIf(!url)("account wallet modes on PostgreSQL", () => {
     expect((await signInService.login({ username: "sign-in-user", challengeId: login.id, signature })).account.id).toBe(registered.account.id);
     await expect(signInService.getWalletVault(registered.account.id)).rejects.toMatchObject({ code: "invalid-request" });
   });
+
+  it.each(["sign-in", "legacy-vault"] as const)("authorizes an additional address with the existing %s credential", async (mode) => {
+    const service = mode === "sign-in" ? signInService : vaultService;
+    const credentialProfile = service.config.profile;
+    const username = "falcon-credential";
+    const signup = await service.createChallenge(username, "registration");
+    const setup = signup.walletSetup!;
+    const oldVault = mode === "legacy-vault" ? (await createRandomAccountWallet(setup, credentialProfile, password)).vault : null;
+    const signAccount = (message: Uint8Array) => oldVault === null
+      ? withAccountWallet(setup, credentialProfile, password, w => bytesToHex(w.signExactMessageUnsafe(message)))
+      : openWalletVaultWithPassword(oldVault, password, credentialProfile.codec, w => bytesToHex(w.signExactMessageUnsafe(message)));
+    const old = oldVault ?? await withAccountWallet(setup, credentialProfile, password, w => w.identity);
+    const registered = await service.register({ username, address: old.address, publicKey: old.publicKey, challengeId: signup.id,
+      signature: await signAccount(encoder.encode(signup.message)), ...(oldVault === null ? {} : { vault: oldVault }) });
+    const deploymentId = "fa".repeat(32);
+    const enabled = createIdentityService(sql, { ...service.config, falconWallets: { deploymentId, storeVault: true } });
+    expect(await enabled.migrate()).toEqual([15]);
+    const accountId = registered.account.id;
+    const token = registered.session.token;
+    const appSecret = oldVault === null ? await withAccountWallet(setup, credentialProfile, password, (_w, secrets) =>
+      secrets.get(FALCON_APPLICATION_SECRET_LABEL)!.slice(), { applicationSecrets: [FALCON_APPLICATION_SECRET_LABEL] }) : undefined;
+    const created = appSecret === undefined
+      ? await executeFalconOperation({ operation: "create-vault", accountId, password: password.slice() }) : null;
+    const descriptor = created?.vault.descriptor ?? await executeFalconOperation({ operation: "derive", applicationSecret: appSecret!.slice() });
+    const wallet = created === null ? { applicationSecret: appSecret! } : { accountId, vault: created.vault, unlock: { recoveryCode: created.recoveryCodes[0]! } };
+    const router = createIdentityRouter(enabled, { useCookies: false });
+    const fetch = (path: string, method: string, body?: unknown) => router(new Request(`https://unit.test/identity/${path}`, {
+      method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }));
+    const vault = created?.vault ?? null;
+    const issued = await fetch("falcon-wallets/challenges", "POST", { descriptor, expectedRevision: 0, vaultDigest: falconVaultDigest(vault) });
+    expect(issued.status).toBe(200);
+    const challenge = await issued.json() as FalconEnrollmentChallenge;
+    const signature = await executeFalconOperation({ operation: "sign-enrollment", accountId, deploymentId, expected: descriptor,
+      challenge, enrollmentVault: vault, wallet });
+    const saved = await fetch("falcon-wallets", "PUT", { challengeId: challenge.challengeId, vault,
+      accountSignature: await signAccount(falconEnrollmentMessage(challenge)), falconSignature: bytesToHex(signature) });
+    expect(saved.status).toBe(200);
+    expect(await (await fetch(`falcon-wallets?address=${descriptor.address}`, "GET")).json()).toEqual({ revision: 1, descriptor, vault });
+    expect((await service.listWallets(accountId))[0]!.publicKey).toBe(old.publicKey);
+    if (oldVault !== null) expect((await service.getWalletVault(accountId)).vault).toEqual(oldVault);
+  }, 90_000);
 });

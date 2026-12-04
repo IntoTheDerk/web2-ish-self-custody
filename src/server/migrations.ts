@@ -900,6 +900,29 @@ export function identityMigrations(
         `ALTER TABLE ${p}_account_wallets ALTER COLUMN sign_in_key_bound_at SET NOT NULL`,
       ]),
     }),
+    ...(config.falconWallets === undefined ? [] : [Object.freeze({
+      version: 15,
+      name: "registered-falcon-wallets",
+      statements: Object.freeze([
+        `CREATE TABLE IF NOT EXISTS ${p}_falcon_wallets (
+          account_id uuid NOT NULL REFERENCES ${p}_accounts(id) ON DELETE CASCADE,
+          deployment_id text COLLATE "C" NOT NULL,
+          address text COLLATE "C" NOT NULL CHECK (octet_length(address) BETWEEN 32 AND 1538),
+          descriptor jsonb NOT NULL,
+          vault jsonb,
+          revision integer NOT NULL CHECK (revision > 0),
+          PRIMARY KEY (account_id, deployment_id, address)
+        )`,
+        `CREATE TABLE IF NOT EXISTS ${p}_falcon_challenges (
+          session_id uuid NOT NULL REFERENCES ${p}_sessions(id) ON DELETE CASCADE,
+          deployment_id text COLLATE "C" NOT NULL,
+          challenge_id uuid NOT NULL,
+          challenge jsonb NOT NULL,
+          expires_at timestamptz NOT NULL,
+          PRIMARY KEY (session_id, deployment_id)
+        )`,
+      ]),
+    })]),
   ]);
 }
 
