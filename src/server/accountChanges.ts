@@ -36,8 +36,8 @@ import {
 } from "../accountChange.js";
 import { fingerprint } from "../encoding.js";
 import {
-  assertStrictEd25519PublicKey,
-  verifyAccountChangeSignature,
+  assertAccountPublicKey,
+  verifyAccountSignature,
 } from "./accountChangeSignature.js";
 import { canonicalWalletIdentity, type CanonicalWalletIdentity } from "./challenge.js";
 import type { ResetCompletionResult } from "./contract.js";
@@ -100,8 +100,6 @@ export const SECURITY_EVENT_HOOK_TIMEOUT_MS = 3_000;
 const MAX_SECURITY_EVENTS = 20;
 /** Attempts of a statement that a concurrent twin can refuse with 23505. */
 const UNIQUE_RACE_ATTEMPTS = 3;
-
-const recoveryKeyHexPattern = /^[0-9a-f]{64}$/u;
 
 export type RateLimitName =
   | "accountChange"
@@ -333,6 +331,10 @@ export function accountChangeToolkit(deps: AccountChangeDependencies) {
   const { sql, config, p } = deps;
   const serviceProfileId = config.serviceProfileId;
   const codec = config.profile.codec;
+  const curve = config.profile.curve;
+  const recoveryKeyHexPattern = curve === "falcon512" ? /^[0-9a-f]{1794}$/u : /^[0-9a-f]{64}$/u;
+  const verifyProof = (signature: string, message: string, key: Uint8Array): boolean =>
+    verifyAccountSignature(curve, key, message, signature);
 
   // One shape for every recovery failure an unauthenticated caller can reach:
   // an unknown username, no recovery key, a wrong key, a suspended account, a
@@ -402,20 +404,20 @@ export function accountChangeToolkit(deps: AccountChangeDependencies) {
     ) {
       throw new IdentityError("newKey must be { address, publicKey }.", "invalid-request");
     }
-    const identity = canonicalWalletIdentity(codec, value);
-    assertStrictEd25519PublicKey(identity.publicKeyBytes, "newKey.publicKey");
+    const identity = canonicalWalletIdentity(codec, value, curve);
+    assertAccountPublicKey(curve, identity.publicKeyBytes, "newKey.publicKey");
     return identity;
   };
 
   const canonicalRecoveryKey = (value: unknown): Readonly<{ hex: string; bytes: Uint8Array }> => {
     if (typeof value !== "string" || !recoveryKeyHexPattern.test(value)) {
       throw new IdentityError(
-        "recoveryPublicKey must be a raw Ed25519 public key as 64 lowercase hex characters.",
+        `recoveryPublicKey must be a raw ${curve} public key in lowercase hex.`,
         "invalid-public-key",
       );
     }
     const bytes = hexToBytes(value);
-    assertStrictEd25519PublicKey(bytes, "recoveryPublicKey");
+    assertAccountPublicKey(curve, bytes, "recoveryPublicKey");
     return Object.freeze({ hex: value, bytes });
   };
 
@@ -428,7 +430,7 @@ export function accountChangeToolkit(deps: AccountChangeDependencies) {
       return null;
     }
     try {
-      return canonicalWalletIdentity(codec, { publicKey, address });
+      return canonicalWalletIdentity(codec, { publicKey, address }, curve);
     } catch {
       return null;
     }
@@ -442,6 +444,7 @@ export function accountChangeToolkit(deps: AccountChangeDependencies) {
   ): string => {
     try {
       return buildAccountChangeMessage({
+        curve,
         serviceProfileId,
         applicationId: config.applicationId,
         networkId: config.networkId,
@@ -604,6 +607,7 @@ export function accountChangeToolkit(deps: AccountChangeDependencies) {
   };
 
   return Object.freeze({
+    verifyProof,
     recoveryRefused,
     accountNotActive,
     badSignature,
@@ -632,6 +636,7 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
   const { sql, config, p } = deps;
   const serviceProfileId = config.serviceProfileId;
   const {
+    verifyProof,
     recoveryRefused,
     accountNotActive,
     badSignature,
@@ -671,8 +676,8 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
         keyPrincipal(newKey),
       );
       if (
-        !verifyAccountChangeSignature(input.authorizerSignature, signed, primary.publicKeyBytes) ||
-        !verifyAccountChangeSignature(input.subjectSignature, signed, newKey.publicKeyBytes)
+        !verifyProof(input.authorizerSignature, signed, primary.publicKeyBytes) ||
+        !verifyProof(input.subjectSignature, signed, newKey.publicKeyBytes)
       ) {
         throw badSignature();
       }
@@ -845,7 +850,7 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
       const email = normalizeEmail(input.email);
       const { challenge, primary } = await prepareSignedChange(token, input.challengeId, context);
       const signed = message(challenge, "email-change", keyPrincipal(primary), `email:${email}`);
-      if (!verifyAccountChangeSignature(input.authorizerSignature, signed, primary.publicKeyBytes)) {
+      if (!verifyProof(input.authorizerSignature, signed, primary.publicKeyBytes)) {
         throw badSignature();
       }
 
@@ -970,8 +975,8 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
         recoveryPrincipal(recoveryKey.hex),
       );
       if (
-        !verifyAccountChangeSignature(input.authorizerSignature, signed, primary.publicKeyBytes) ||
-        !verifyAccountChangeSignature(input.subjectSignature, signed, recoveryKey.bytes)
+        !verifyProof(input.authorizerSignature, signed, primary.publicKeyBytes) ||
+        !verifyProof(input.subjectSignature, signed, recoveryKey.bytes)
       ) {
         throw badSignature();
       }
@@ -1126,7 +1131,7 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
       requireInput(input);
       const { challenge, primary } = await prepareSignedChange(token, input.challengeId, context);
       const signed = message(challenge, "recovery-key-removal", keyPrincipal(primary), "none");
-      if (!verifyAccountChangeSignature(input.authorizerSignature, signed, primary.publicKeyBytes)) {
+      if (!verifyProof(input.authorizerSignature, signed, primary.publicKeyBytes)) {
         throw badSignature();
       }
       const rows = await sql.query(
@@ -1292,7 +1297,7 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
         throw recoveryRefused();
       }
       const signed = message(challenge, "recovery-begin", recoveryPrincipal(recoveryKey.hex), "none");
-      if (!verifyAccountChangeSignature(input.signature, signed, recoveryKey.bytes)) {
+      if (!verifyProof(input.signature, signed, recoveryKey.bytes)) {
         throw recoveryRefused();
       }
 
@@ -1408,12 +1413,12 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
         keyPrincipal(newKey),
       );
       if (
-        !verifyAccountChangeSignature(
+        !verifyProof(
           input.authorizerSignature,
           signed,
           hexToBytes(recovery.recoveryPublicKey),
         ) ||
-        !verifyAccountChangeSignature(input.subjectSignature, signed, newKey.publicKeyBytes)
+        !verifyProof(input.subjectSignature, signed, newKey.publicKeyBytes)
       ) {
         throw recoveryRefused();
       }

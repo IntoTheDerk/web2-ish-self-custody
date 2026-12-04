@@ -54,7 +54,6 @@ import {
 } from "./accountChanges.js";
 import type { ResetCompletionResult } from "./contract.js";
 import { SECOND_FACTOR_TICKET_TTL_SECONDS, type PendingTicket } from "./secondFactor.js";
-import { verifyAccountChangeSignature } from "./accountChangeSignature.js";
 import { IdentityError } from "./errors.js";
 import {
   booleanColumn,
@@ -161,6 +160,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
   const { sql, config, p } = deps;
   const serviceProfileId = config.serviceProfileId;
   const {
+    verifyProof,
     accountNotActive,
     badSignature,
     requireDeterministicMode,
@@ -289,7 +289,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
         keyPrincipal(primary),
         enabled ? "setting:on" : "setting:off",
       );
-      if (!verifyAccountChangeSignature(input.authorizerSignature, signed, primary.publicKeyBytes)) {
+      if (!verifyProof(input.authorizerSignature, signed, primary.publicKeyBytes)) {
         throw badSignature();
       }
 
@@ -618,7 +618,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
         throw resetRefused();
       }
       const signed = message(challenge, "email-reset", `email:${resetId}`, keyPrincipal(newKey));
-      if (!verifyAccountChangeSignature(input.subjectSignature, signed, newKey.publicKeyBytes)) {
+      if (!verifyProof(input.subjectSignature, signed, newKey.publicKeyBytes)) {
         throw resetRefused();
       }
 
@@ -1162,7 +1162,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
         `session-reset:${resetId}`,
         keyPrincipal(newKey),
       );
-      if (!verifyAccountChangeSignature(input.subjectSignature, signed, newKey.publicKeyBytes)) {
+      if (!verifyProof(input.subjectSignature, signed, newKey.publicKeyBytes)) {
         throw badSignature();
       }
       if (newKey.publicKey === primary.publicKey) {
@@ -1389,7 +1389,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
       const label = input.label;
       const { challenge, primary } = await prepareSignedChange(token, input.challengeId, context);
       const signed = message(challenge, "reauthentication", keyPrincipal(primary), `host:${label}`);
-      if (!verifyAccountChangeSignature(input.authorizerSignature, signed, primary.publicKeyBytes)) {
+      if (!verifyProof(input.authorizerSignature, signed, primary.publicKeyBytes)) {
         throw badSignature();
       }
       // Re-checks the session, the status and the key under their locks, and

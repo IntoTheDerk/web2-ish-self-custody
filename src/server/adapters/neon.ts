@@ -7,10 +7,10 @@
  * same code liftable to self-hosted PostgreSQL.
  */
 
-import type { IdentityService } from "../contract.js";
+import { falconAccountConfig } from "../config.js";
+import type { IdentityService, IdentityServiceConfig, SecondFactorIdentityServiceConfig } from "../public.js";
 import { createIdentityService } from "../service.js";
 import { neonDriver, type NeonQueryable } from "../sql.js";
-import type { IdentityServiceConfig, SecondFactorIdentityServiceConfig } from "../types.js";
 
 /** Structural shape of `neon` from `@neondatabase/serverless`. */
 export type NeonClientFactory = (connectionString: string) => NeonQueryable;
@@ -35,8 +35,9 @@ export function createNeonIdentityService(
 export function createNeonIdentityService(
   options: NeonIdentityServiceOptions,
 ): IdentityService<boolean> {
+  const config = falconAccountConfig(options.config);
   return createIdentityService(
     neonDriver(options.neon(options.connectionString)),
-    options.config,
-  );
+    config,
+  ) as IdentityService<boolean>;
 }

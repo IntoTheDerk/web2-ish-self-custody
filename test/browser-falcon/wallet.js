@@ -1,4 +1,8 @@
 import bs58 from "bs58";
+import {
+  createWalletVaultWithRecoveryCodes, generateFalconRecoverySeed, openWalletVaultWithRecoveryCode,
+  signInFalcon512Codec, signInFalcon512ExternalSalt, withAccountWallet, withFalconRecoveryKey,
+} from "web2-ish-self-custody";
 import { runFalconOperation } from "web2-ish-self-custody/chains/kalvora-falcon";
 import { prepareFalconTransaction, falconDraftProof } from "web2-ish-self-custody/chains/kalvora-intent";
 import { KALVORA_NATIVE_TOKEN, serializeTransaction } from "kalvora.js/native";
@@ -14,6 +18,35 @@ const grpcConfig = { transactionContext: context };
 const feeCap = "1000000000000000000";
 
 window.falconTest = {
+  async authenticate(setup, challenge) {
+    const password = new TextEncoder().encode("Browser-only credential for the Falcon fixture");
+    const message = new TextEncoder().encode(challenge);
+    try {
+      return await withAccountWallet(setup, signInFalcon512ExternalSalt, password, wallet => ({
+        address: wallet.identity.address, publicKey: wallet.identity.publicKey,
+        signature: Array.from(wallet.signExactMessageUnsafe(message)),
+      }));
+    } finally { password.fill(0); }
+  },
+  async recoverAccount(challenge) {
+    const recoverySeed = generateFalconRecoverySeed();
+    const vaultSeed = crypto.getRandomValues(new Uint8Array(32));
+    const unlock = new TextEncoder().encode("Browser-only backup for the Falcon fixture");
+    const message = new TextEncoder().encode(challenge);
+    try {
+      const proof = withFalconRecoveryKey(recoverySeed, key => ({
+        publicKey: key.publicKeyHex, signature: Array.from(key.signExactMessageUnsafe(message)),
+      }));
+      const { vault, recoveryCodes } = await createWalletVaultWithRecoveryCodes({
+        seed: vaultSeed, profile: signInFalcon512ExternalSalt, username: "browser-alice",
+        context: { applicationId: "browser-test", networkId: "kal_proto" }, password: unlock, recoveryCodeCount: 1,
+      });
+      const backup = await openWalletVaultWithRecoveryCode(vault, recoveryCodes[0], signInFalcon512Codec,
+        wallet => ({ address: wallet.identity.address, publicKey: wallet.identity.publicKey,
+          signature: Array.from(wallet.signExactMessageUnsafe(message)) }));
+      return { proof, backup };
+    } finally { recoverySeed.fill(0); vaultSeed.fill(0); unlock.fill(0); }
+  },
   async enroll() {
     const password = new TextEncoder().encode("Browser test fixture credentials");
     const { vault, recoveryCodes } = await runFalconOperation({

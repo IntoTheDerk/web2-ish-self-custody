@@ -4,6 +4,18 @@
 
 This package is an unaudited pre-1.0 implementation. Do not represent it as audited or production-qualified.
 
+## Account signatures and recovery
+
+The identity service pins the padded Falcon-512 sign-in profile. Registration, login, recovery and
+reset verify signatures against the enrolled key for the operation. Store a recovery seed separately
+from the sign-in password and wallet recovery material. Whoever controls an enrolled account
+recovery seed can replace the account's sign-in key.
+
+The optional keyed-salt service uses a Ristretto255 OPRF. The OPRF group serves a different
+purpose from the Falcon signature scheme. A password-derived public key still allows offline
+guessing by anyone who obtains the effective salt. The Falcon account profile uses scrypt
+N=262144, r=8, p=1. Run the derivation off the UI thread and use high-entropy passwords.
+
 ## Registered Falcon wallets
 
 The trusted client checks the account UUID and full descriptor on restore.
@@ -36,7 +48,7 @@ returning a partial or best-effort result is the defect.
 
 `assertCodecRoundTrip(codec, publicKeyBytes)` checks this property directly, and
 `resolveIdentityServiceConfig` runs it at service construction against a fixed
-32-byte key. A codec that fails it takes the deployment down at startup with
+Falcon-format public key. A codec that fails it takes the deployment down at startup with
 `invalid-service-profile` rather than failing the thousandth login. Chain
 authors should also assert it in their own tests over a range of keys, including
 keys with leading zero bytes, which are exactly where length-sensitive encodings
@@ -64,13 +76,8 @@ code, and it deserves committed vectors before any wallet is derived under it.
 
 ## Direct-seed identity helper
 
-`deriveIdentityFromSeed(seed, codec)` — and the Kalvora-bound
-`deriveKalvoraEd25519IdentityFromSeed(seed)` from
-`web2-ish-self-custody/chains/kalvora` — accepts an existing 32-byte seed only long
-enough to derive its public Ed25519 identity. It copies and clears its
-package-owned seed buffer and does not mutate the caller's buffer. It
-intentionally does not generate, persist, encrypt, recover, or sign with private
-material.
+The public `deriveIdentityFromSeed(seed)` helper derives a Falcon account identity from a
+32-byte signing seed. The caller owns the seed and clears it after use.
 
 Using this helper does not make browser storage secure. The consuming
 application must keep random generation, authenticated encryption, KDF
@@ -87,11 +94,9 @@ The server never receives, and therefore cannot store or leak:
 - a plaintext wallet password or recovery code
 - a plaintext wallet seed, private key, or secret scalar
 
-Deterministic modes store public wallet metadata. `random-vault` mode also
-stores encrypted vaults and revisions. Vault downloads require platform
-authorization; clients decrypt locally with a password or recovery code.
-The server cannot reset or recover either secret. In the deterministic modes
-the identity service offers opt-in sign-in-key rotation and recovery keys, and
+The service stores the public sign-in key and recovery key. A host can opt into storing
+the chain wallet's descriptor and encrypted envelope. Clients decrypt locally with their
+password or wallet recovery code. For the sign-in account, the service offers opt-in sign-in-key rotation and recovery keys, and
 opt-in account resets by an emailed code or from a signed-in session after a
 72-hour wait (docs/SERVER_API.md); each rebinds an account to a new key,
 authorized by strictly verified signatures (and, for a reset, the code or the
@@ -126,23 +131,16 @@ hashed IP and user-agent values supplied by the caller (unless
 rate-limit buckets derived from the caller's IP hash; and audit rows. An unkeyed
 IP hash, and a bucket derived from one, can be reversed by enumerating the IPv4
 space; a host that wants no reversible IP-derived data at rest should key its
-`hashRequestIp` with a server secret. In `random-vault` mode
+`hashRequestIp` with a server secret. When encrypted chain vault storage is enabled
 it also yields encrypted vaults and revisions. An operator with write access can suspend accounts,
 delete sessions, and enroll an attacker-controlled public key against an
 existing account — so wallet enrollment records deserve the same monitoring as
 any other privileged write. What that operator cannot do is recover, derive, or
 sign with any user's key from database access alone: no material that produces
-one without the password is present, and the vaults stored in `random-vault`
-mode are ciphertext that opens only with the password or the recovery code.
-Their remaining path to a specific key is an offline guessing attack. In the
-deterministic modes it runs against a known public identity. Under a chain
-wallet profile that is the same attack any holder of the public address already
-has. Under the sign-in profile the enrolled sign-in public key is an oracle that
-may not be public otherwise, so the database adds one for every account,
-including accounts whose wallet address was never published. In `random-vault`
-mode each stored vault is an oracle as well, at the scrypt cost recorded in it.
-Either way the attack is bounded by password entropy and the profile's scrypt
-cost rather than by any server-side control.
+one without the password is present. Each stored chain wallet envelope needs its password
+or a matching recovery code. A public sign-in key and effective salt allow offline guessing
+against every account, including users who never published a wallet address. A stored
+encrypted wallet also permits guessing at its password wrapper's scrypt cost.
 
 ## Reporting
 
