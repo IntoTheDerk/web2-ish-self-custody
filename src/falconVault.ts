@@ -1,18 +1,18 @@
 import { withAccountWallet as openAccount, type AccountWalletSetup } from "./accountWallet.js";
 import { DerivationError } from "./errors.js";
-import { signInFalcon512Codec, signInFalcon512ExternalSalt } from "./falconAccount.js";
+import { signInFalcon1024Codec, signInFalcon1024ExternalSalt } from "./falconAccount.js";
 import type { IdentityCodec } from "./codec.js";
 import * as vaults from "./vault.js";
 import type { DerivationCredentials, DerivationProfile, DerivedWallet } from "./client.js";
 
-type VaultOptions = Omit<vaults.CreateWalletVaultOptions, "profile"> & { readonly profile: DerivationProfile };
+type VaultOptions = Omit<vaults.CreateWalletVaultOptions, "profile"> & { readonly profile?: DerivationProfile };
 type Unlock = { password: Uint8Array } | { recoveryCode: string };
 
-function accountProfile(profile: DerivationProfile) {
-  if (profile !== signInFalcon512ExternalSalt) {
+function accountProfile(profile: DerivationProfile = signInFalcon1024ExternalSalt) {
+  if (profile !== signInFalcon1024ExternalSalt) {
     throw new DerivationError("Select the built-in Falcon account profile.", "invalid-profile");
   }
-  return signInFalcon512ExternalSalt;
+  return signInFalcon1024ExternalSalt;
 }
 
 export function withAccountWallet<T>(
@@ -44,7 +44,7 @@ export function createWalletVaultFromCredentials(
 /** Validate the public header and pin the cost before stretching a supplied password. */
 export function parseWalletVault(input: unknown): vaults.AnyWalletVault {
   const vault = vaults.parseWalletVault(input);
-  const expected = signInFalcon512ExternalSalt;
+  const expected = signInFalcon1024ExternalSalt;
   const kdf = vault.password.kdf;
   if (vault.profileId !== expected.id || vault.codecId !== expected.codec.id ||
       kdf.N !== expected.kdf.N || kdf.r !== expected.kdf.r || kdf.p !== expected.kdf.p ||
@@ -88,7 +88,7 @@ export function removeWalletVaultRecoveryCode(vault: vaults.WalletVaultV2, hint:
 }
 
 function openInputs(vault: vaults.AnyWalletVault, codec: IdentityCodec) {
-  if (codec !== signInFalcon512Codec) {
+  if (codec !== signInFalcon1024Codec) {
     throw new DerivationError("The account vault requires its Falcon codec.", "vault-identity-mismatch");
   }
   return parseWalletVault(vault);
@@ -97,13 +97,13 @@ function openInputs(vault: vaults.AnyWalletVault, codec: IdentityCodec) {
 export function openWalletVaultWithPassword<T>(
   vault: vaults.AnyWalletVault, password: Uint8Array, codec: IdentityCodec, use: (wallet: DerivedWallet) => T,
 ) {
-  return vaults.openWalletVaultWithPassword(openInputs(vault, codec), password, signInFalcon512Codec,
+  return vaults.openWalletVaultWithPassword(openInputs(vault, codec), password, signInFalcon1024Codec,
     wallet => use(wallet as DerivedWallet));
 }
 
 export function openWalletVaultWithRecoveryCode<T>(
   vault: vaults.AnyWalletVault, code: string, codec: IdentityCodec, use: (wallet: DerivedWallet) => T,
 ) {
-  return vaults.openWalletVaultWithRecoveryCode(openInputs(vault, codec), code, signInFalcon512Codec,
+  return vaults.openWalletVaultWithRecoveryCode(openInputs(vault, codec), code, signInFalcon1024Codec,
     wallet => use(wallet as DerivedWallet));
 }

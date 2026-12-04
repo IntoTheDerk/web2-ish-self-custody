@@ -8,7 +8,7 @@
  */
 export {
   ACCOUNT_CHANGE_DOMAIN,
-  FALCON_ACCOUNT_CHANGE_DOMAIN,
+  FALCON1024_ACCOUNT_CHANGE_DOMAIN,
   accountChangeActions,
   buildAccountChangeMessage,
   normalizeEmail,
@@ -27,8 +27,8 @@ export { DerivationError } from "./errors.js";
 export type { DerivationErrorCode } from "./errors.js";
 export {
   generateFalconRecoverySeed,
-  signInFalcon512Codec,
-  signInFalcon512ExternalSalt,
+  signInFalcon1024Codec,
+  signInFalcon1024ExternalSalt,
   withFalconRecoveryKey,
 } from "./falconAccount.js";
 export type { FalconRecoveryKey } from "./falconAccount.js";

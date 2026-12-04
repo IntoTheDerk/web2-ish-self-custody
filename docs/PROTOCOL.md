@@ -1,16 +1,16 @@
 # Protocol
 
-Web2ish v0.19 uses padded Falcon-512 for account sign-in, recovery and account changes. Kalvora chain wallets use separate Falcon HD v2 keys. A service pins the account derivation profile, application ID, network ID and its own service profile ID. Its published metadata and account records identify the keys across devices.
+Web2ish uses padded Falcon-1024 for account sign-in, recovery and account changes. Kalvora chain wallets use separate Falcon HD v2 keys. A service pins the account derivation profile, application ID, network ID and its own service profile ID. Its published metadata and account records identify the keys across devices.
 
 ## Account sign-in profile
 
 | Field | Wire value |
 | --- | --- |
-| Profile ID | `web2ish-sign-in-falcon512-external-salt-v1` |
-| Curve | `falcon512` |
-| Codec ID | `web2ish-sign-in-falcon512-hex-v1` |
-| Algorithm | `scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon512-padded-external-32-v1` |
-| Key derivation ID | `hkdf-sha256-falcon512-sign-in-root-v1` |
+| Profile ID | `web2ish-sign-in-falcon1024-external-salt-v1` |
+| Curve | `falcon1024` |
+| Codec ID | `web2ish-sign-in-falcon1024-hex-v1` |
+| Algorithm | `scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon1024-padded-external-32-v1` |
+| Key derivation ID | `hkdf-sha256-falcon1024-sign-in-root-v1` |
 | Salt policy | `external-32` |
 | scrypt parameters | `N=262144, r=8, p=1, dkLen=32` |
 
@@ -25,45 +25,45 @@ Trim and lowercase the application and network IDs and require each to match `^[
 All strings are UTF-8. `LF` denotes one byte `0a`. Hexadecimal strings use lowercase ASCII. `join_LF` separates adjacent fields with one LF and adds no trailing LF.
 
 ```text
-D_password = "web2-ish-self-custody Falcon-512 sign-in password hash v1" || LF
-D_entropy  = "web2-ish-self-custody Falcon-512 sign-in external salt entropy v1"
-D_root     = "web2-ish-self-custody Falcon-512 sign-in root v1"
-D_sign     = "web2-ish-self-custody Falcon-512 sign-in keygen v1"
+D_password = "web2-ish-self-custody Falcon-1024 sign-in password hash v1" || LF
+D_entropy  = "web2-ish-self-custody Falcon-1024 sign-in external salt entropy v1"
+D_root     = "web2-ish-self-custody Falcon-1024 sign-in root v1"
+D_sign     = "web2-ish-self-custody Falcon-1024 sign-in keygen v1"
 
 passwordHash = SHA512(D_password || passwordBytes)
 entropy      = SHA512(join_LF(D_entropy, applicationId, networkId, usernameNormalized, hex(passwordHash)))
 masterSeed   = scrypt(password=entropy, salt=externalSalt, N=262144, r=8, p=1, dkLen=32)
 accountRoot  = HKDF-SHA256(IKM=masterSeed,  salt=D_root, info=D_root, L=32)
 keygenSeed   = HKDF-SHA384(IKM=accountRoot, salt=D_sign, info=D_sign, L=48)
-keypair      = falcon512padded.keygen(keygenSeed)
+keypair      = falcon1024padded.keygen(keygenSeed)
 ```
 
-HKDF uses the RFC 5869 extract and expand steps. Falcon uses the round-3 Falcon-512 padded format and the seeded key generation implemented by `@noble/post-quantum` 0.7.1. Use the published known answers to check interoperability. [Sign-in vector](../vectors/sign-in-falcon512-external-salt-v1.json)
+HKDF uses the RFC 5869 extract and expand steps. Falcon uses the round-3 Falcon-1024 padded format and the seeded key generation implemented by `@noble/post-quantum` 0.7.1. Use the published known answers to check interoperability. [Sign-in vector](../vectors/sign-in-falcon1024-external-salt-v1.json)
 
 ### Public keys and proofs
 
-A raw Falcon-512 public key is 897 bytes. Its header is `09` and the remaining 896 bytes contain 512 unsigned 14-bit coefficients, most significant bit first. Each coefficient must be less than 12289. The canonical account public key identifier is `F_` followed by the entire raw key in 1,794 lowercase hex characters. The account address is SHA-256 of those 897 raw bytes, encoded as 64 lowercase hex characters.
+A raw Falcon-1024 public key is 1,793 bytes. Its header is `0a` and the remaining 1,792 bytes contain 1,024 unsigned 14-bit coefficients, most significant bit first. Each coefficient must be less than 12289. The canonical account public key identifier is `F_` followed by the entire raw key in 3,586 lowercase hex characters. The account address is SHA-256 of those 1,793 raw bytes, encoded as 64 lowercase hex characters.
 
-Sign the exact challenge or account-change message bytes using `falcon512padded.sign`. A detached signature is exactly 666 bytes. Encode it as 1,332 lowercase hex characters for the identity service. Falcon signing uses randomness, so verify signatures over the expected bytes under the expected key. The server chooses verification from its pinned profile.
+Sign the exact challenge or account-change message bytes using `falcon1024padded.sign`. A detached signature is exactly 1,280 bytes. Encode it as 2,560 lowercase hex characters for the identity service. Falcon signing uses randomness, so verify signatures over the expected bytes under the expected key. The server chooses verification from its pinned profile.
 
 ## Recovery key
 
 `generateFalconRecoverySeed()` generates 32 independent random bytes. Back up those bytes privately and use `withFalconRecoveryKey(seed, callback)` on each device that must sign as the recovery authority. Key generation uses its own HKDF domain.
 
 ```text
-D_recovery = "web2-ish-self-custody Falcon-512 recovery keygen v1"
+D_recovery = "web2-ish-self-custody Falcon-1024 recovery keygen v1"
 keygenSeed = HKDF-SHA384(IKM=recoverySeed, salt=D_recovery, info=D_recovery, L=48)
-keypair    = falcon512padded.keygen(keygenSeed)
+keypair    = falcon1024padded.keygen(keygenSeed)
 ```
 
-The `recoveryPublicKey` field carries the raw 897-byte public key as lowercase hex. At enrollment the account key authorizes the recovery key, which supplies its own possession proof. Recovery completion consumes the active recovery factor and rebinds the account to a new sign-in key. A chain wallet with an encrypted root has its own recovery codes. [Account changes](#account-change-message) · [Wallet modes](WALLET_MODES.md)
+The `recoveryPublicKey` field carries the raw 1,793-byte public key as lowercase hex. At enrollment the account key authorizes the recovery key, which supplies its own possession proof. Recovery completion consumes the active recovery factor and rebinds the account to a new sign-in key. A chain wallet with an encrypted root has its own recovery codes. [Account changes](#account-change-message) · [Wallet modes](WALLET_MODES.md)
 
 ## Authentication challenge
 
 Sign these eight UTF-8 lines, joined by LF, with no trailing LF. The purpose of a sign-up is `registration` and the purpose of a sign-in is `login`. A service issues a `rotation` challenge as the source of the nonce and expiry for a separate account-change message.
 
 ```text
-web2-ish-self-custody auth challenge falcon512 v2
+web2-ish-self-custody auth challenge falcon1024 v1
 <serviceProfileId>
 <applicationId>
 <networkId>
@@ -82,7 +82,7 @@ The nonce is 32 bytes in lowercase hex. Expiry is UTC in ISO 8601 format with mi
 `buildAccountChangeMessage` encodes these ten lines as UTF-8, joined by LF with no trailing LF. The server reconstructs the message from its account, service and challenge records. Both possession proofs in a two-key action cover identical bytes.
 
 ```text
-web2-ish-self-custody account change v2
+web2-ish-self-custody account change falcon1024 v3
 <serviceProfileId>
 <applicationId>
 <networkId>
@@ -94,7 +94,7 @@ web2-ish-self-custody account change v2
 <subject>
 ```
 
-The account principal is `key:F_<1794 lowercase hex>`. The recovery principal is `recovery-key:<1794 lowercase hex>`. Both contain the complete canonical Falcon-512 public key including its `09` header. Reset IDs are lowercase UUIDs. Email subjects use the address returned by `normalizeEmail`, and host labels match `^[a-z0-9][a-z0-9._:-]{2,79}$`. The builder rejects invalid principal forms, action names and fields containing line breaks. [Account-change vector](../vectors/falcon-account-change-v2.json)
+The account principal is `key:F_<3586 lowercase hex>`. The recovery principal is `recovery-key:<3586 lowercase hex>`. Both contain the complete canonical Falcon-1024 public key including its `0a` header. Reset IDs are lowercase UUIDs. Email subjects use the address returned by `normalizeEmail`, and host labels match `^[a-z0-9][a-z0-9._:-]{2,79}$`. The builder rejects invalid principal forms, action names and fields containing line breaks. [Account-change vector](../vectors/falcon1024-account-change-v3.json)
 
 ### Actions
 
@@ -174,8 +174,8 @@ that secret as input key material, empty salt and UTF-8 info
 `web2ish/kalvora/falcon-hd-v2/root/v1`. Read 64 output bytes. The random-root
 recipe generates 64 bytes directly from the browser CSPRNG. Both use
 `FalconKey.fromSeed` with scheme `Kalvora Falcon HD v2`, default index 0,
-padded Falcon-512 (variant 1) and BLAKE3-256 (wallet hash 1). Every restore
-uses the recorded parameters. [Public recovery vectors](../vectors/kalvora-falcon-v1.json)
+padded Falcon-1024 (variant 2) and BLAKE3-256 (wallet hash 1). Every restore
+uses the recorded parameters. [Falcon-1024 wallet recovery vectors](../vectors/kalvora-falcon1024-hd-v2.json)
 
 The public descriptor includes the HD scheme, account index, variant, wallet
 hash, full Base58 public key including its header, and full Base58 address.
@@ -221,6 +221,8 @@ The server verifies the deployment, chain address and both proofs, then consumes
 A change to a credential transcript, KDF, key-generation recipe, codec, or address encoding requires a new immutable ID and vector. A change to an authentication or account-change transcript requires a new domain. Persist the original profile, codec, application, network and salt with the account. Record each chain wallet's scheme, variant, hash, account index and public descriptor.
 
 # Historical protocol archive (v0.18.0-alpha.0)
+
+Web2ish v0.19.0-alpha.0 used Falcon-512 account keys and its own challenge and account-change domains. Programs that need those credentials can reproduce them with that pinned release. [Tagged Falcon-512 protocol](https://github.com/IntoTheDerk/web2-ish-self-custody/blob/v0.19.0-alpha.0/docs/PROTOCOL.md)
 
 The following four parts reproduce the specifications for programs pinned to v0.18.0-alpha.0. The Ed25519 profile IDs, code examples, vault formats, and vectors in this archive belong to that release. [Tagged protocol](https://github.com/IntoTheDerk/web2-ish-self-custody/blob/v0.18.0-alpha.0/docs/PROTOCOL.md)
 

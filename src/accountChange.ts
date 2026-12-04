@@ -1,6 +1,6 @@
 import { hexToBytes } from "@noble/hashes/utils.js";
 import { DerivationError } from "./errors.js";
-import { isCanonicalFalcon512PublicKey } from "./falconAccount.js";
+import { isCanonicalFalcon1024PublicKey } from "./falconAccount.js";
 import { normalizeUsername } from "./normalization.js";
 import type { DerivationProfile } from "./profile.js";
 
@@ -37,8 +37,9 @@ import type { DerivationProfile } from "./profile.js";
  * edit (docs/PROTOCOL.md#versioning).
  */
 export const ACCOUNT_CHANGE_DOMAIN = "web2-ish-self-custody account change v1";
-/** Falcon-512 account principals use their own immutable message domain. */
-export const FALCON_ACCOUNT_CHANGE_DOMAIN = "web2-ish-self-custody account change v2";
+/** Falcon-1024 account principals use their own immutable message domain. */
+export const FALCON1024_ACCOUNT_CHANGE_DOMAIN = "web2-ish-self-custody account change falcon1024 v3";
+export const FALCON_ACCOUNT_CHANGE_DOMAIN = FALCON1024_ACCOUNT_CHANGE_DOMAIN;
 
 /**
  * The actions this release signs, each with one authorizer and one subject
@@ -115,7 +116,7 @@ export type AccountChangeMessageInput = Readonly<{
 }>;
 
 export type FalconAccountChangeMessageInput = Omit<AccountChangeMessageInput, "curve"> & Readonly<{
-  curve?: "falcon512";
+  curve?: "falcon1024";
 }>;
 
 const MAX_EMAIL_LENGTH = 254;
@@ -134,8 +135,8 @@ const nonceHexPattern = /^[0-9a-f]{64}$/u;
 /** `key:` and a printable-ASCII public-key identifier of at most 160 characters. */
 const keyPrincipal = /^key:[\x21-\x7e]{1,160}$/u;
 const recoveryKeyPrincipal = /^recovery-key:[0-9a-f]{64}$/u;
-const falconKeyPrincipal = /^key:F_09[0-9a-f]{1792}$/u;
-const falconRecoveryPrincipal = /^recovery-key:09[0-9a-f]{1792}$/u;
+const falconKeyPrincipal = /^key:F_0a[0-9a-f]{3584}$/u;
+const falconRecoveryPrincipal = /^recovery-key:0a[0-9a-f]{3584}$/u;
 const EMAIL_PREFIX = "email:";
 /** A reset id as the service issues it: a UUID in lowercase hex. */
 const resetIdText = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -186,13 +187,13 @@ function assertPrincipal(value: string, form: PrincipalForm, field: string, falc
   switch (form) {
     case "key":
       if (!(falcon ? falconKeyPrincipal : keyPrincipal).test(value) ||
-          (falcon && !isCanonicalFalcon512PublicKey(hexToBytes(value.slice("key:F_".length))))) {
+          (falcon && !isCanonicalFalcon1024PublicKey(hexToBytes(value.slice("key:F_".length))))) {
         refuse(`${field} must be "key:" followed by the codec's public-key identifier.`);
       }
       return;
     case "recovery-key":
       if (!(falcon ? falconRecoveryPrincipal : recoveryKeyPrincipal).test(value) ||
-          (falcon && !isCanonicalFalcon512PublicKey(hexToBytes(value.slice("recovery-key:".length))))) {
+          (falcon && !isCanonicalFalcon1024PublicKey(hexToBytes(value.slice("recovery-key:".length))))) {
         refuse(`${field} must be "recovery-key:" followed by a raw public key in lowercase hex.`);
       }
       return;
@@ -294,10 +295,10 @@ export function buildAccountChangeMessage(input: AccountChangeMessageInput): str
 
   const authorizer = textField(input.authorizer, "authorizer");
   const subject = textField(input.subject, "subject");
-  if (input.curve !== undefined && input.curve !== "ed25519" && input.curve !== "falcon512") {
+  if (input.curve !== undefined && input.curve !== "ed25519" && input.curve !== "falcon1024") {
     refuse("Unknown account-change signature algorithm.");
   }
-  const falcon = input.curve === "falcon512";
+  const falcon = input.curve === "falcon1024";
   assertPrincipal(authorizer, rule.authorizer, "authorizer", falcon);
   assertPrincipal(subject, rule.subject, "subject", falcon);
 
@@ -317,8 +318,8 @@ export function buildAccountChangeMessage(input: AccountChangeMessageInput): str
 
 /** Builds the current SDK's Falcon account-change transcript without algorithm negotiation. */
 export function buildFalconAccountChangeMessage(input: FalconAccountChangeMessageInput): string {
-  if (input?.curve !== undefined && input.curve !== "falcon512") {
-    refuse("This service requires Falcon-512 account signatures.");
+  if (input?.curve !== undefined && input.curve !== "falcon1024") {
+    refuse("This service requires Falcon-1024 account signatures.");
   }
-  return buildAccountChangeMessage({ ...input, curve: "falcon512" });
+  return buildAccountChangeMessage({ ...input, curve: "falcon1024" });
 }

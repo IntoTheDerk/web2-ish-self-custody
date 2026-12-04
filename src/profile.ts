@@ -57,7 +57,7 @@ export type KeyDerivation = Readonly<{
 
 export type DerivationProfile = Readonly<{
   id: string;
-  curve: "ed25519" | "falcon512";
+  curve: "ed25519" | "falcon1024";
   /** Descriptive algorithm label, recorded by services alongside enrollments. */
   algorithm: string;
   saltPolicy: SaltPolicy;
@@ -108,7 +108,7 @@ export function defineDerivationProfile<Curve extends DerivationProfile["curve"]
       "invalid-profile",
     );
   }
-  if (profile.curve !== "ed25519" && profile.curve !== "falcon512") {
+  if (profile.curve !== "ed25519" && profile.curve !== "falcon1024") {
     throw new DerivationError("Unsupported account signature algorithm.", "invalid-profile");
   }
 
@@ -172,13 +172,13 @@ export function defineDerivationProfile<Curve extends DerivationProfile["curve"]
   });
 }
 
-export type FalconDerivationProfile = DerivationProfile & { readonly curve: "falcon512" };
+export type FalconDerivationProfile = DerivationProfile & { readonly curve: "falcon1024" };
 
 /** Snapshot untrusted JS profiles before the asynchronous KDF can observe them again. */
 export function requireFalconProfile(profile: DerivationProfile): FalconDerivationProfile {
   const snapshot = { ...profile };
-  if (snapshot.curve !== "falcon512") {
-    throw new DerivationError("This SDK requires a Falcon-512 profile.", "invalid-profile");
+  if (snapshot.curve !== "falcon1024") {
+    throw new DerivationError("This SDK requires a Falcon-1024 profile.", "invalid-profile");
   }
-  return defineDerivationProfile({ ...snapshot, curve: "falcon512" });
+  return defineDerivationProfile({ ...snapshot, curve: "falcon1024" });
 }

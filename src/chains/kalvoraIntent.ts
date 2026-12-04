@@ -8,7 +8,7 @@ import type { TransactionContext } from "kalvora.js/dist/src/sign/context.js";
 import type { DetachedTransactionProof } from "kalvora.js/dist/src/sign/draft.js";
 import { getSponsorSigningBytes, getTransactionSigningBytes } from "kalvora.js/dist/src/sign/finalize.js";
 import { assertTransactionTimeWindow } from "kalvora.js/dist/src/shared/tx/expiry.js";
-import type { FalconDescriptor } from "./kalvoraFalconFormat.js";
+import { decodeFalcon1024Key, type FalconDescriptor } from "./kalvoraFalconFormat.js";
 
 export type FalconTransactionRole =
   | { kind: "register" }
@@ -75,8 +75,8 @@ function inspect(envelope: SerializedTransaction, context: TransactionContext, r
     if (role.kind !== "register" && role.kind !== "sponsor-registration") throw new Error("Expected registration role");
     if (base.nonce !== 1n || tx.identity.case !== "falcon") throw new Error("Expected fresh single-key registration");
     const { variant, rawPublicKey } = tx.identity.value;
-    if (falconVariantFromKey(rawPublicKey) !== variant || walletAddress(deriveFalconAddress(rawPublicKey, tx.walletHash)) !== owner) {
-      throw new Error("Registration key does not match its address and variant");
+    if (variant !== 2 || falconVariantFromKey(rawPublicKey) !== variant || walletAddress(deriveFalconAddress(rawPublicKey, tx.walletHash)) !== owner) {
+      throw new Error("Registration requires a Falcon-1024 key matching the owner address");
     }
     const publicKey = bs58.encode(rawPublicKey);
     const registration = { ...terms, publicKey, variant, walletHash: tx.walletHash };
@@ -155,6 +155,10 @@ export function prepareFalconTransaction(
 
 /** The worker repeats context, time, signer and reviewed-field checks immediately before signing. */
 export function validatedFalconTransactionBytes(intent: ReviewedFalconTransaction, signer: Signer): Uint8Array {
+  if (signer.variant !== 2 ||
+      walletAddress(deriveFalconAddress(decodeFalcon1024Key(signer.publicKey), signer.walletHash)) !== signer.address) {
+    throw new Error("The selected signer must match its Falcon-1024 public key and address");
+  }
   const result = inspect(intent.transaction, intent.context, intent.role);
   if (result.signer !== signer.address || intent.signingDigest !== bytesToHex(sha256(result.bytes)) ||
       JSON.stringify(intent.review) !== JSON.stringify(result.review)) {
@@ -173,7 +177,7 @@ export function falconDraftProof(
 ): DetachedTransactionProof {
   if (intent.role.kind === "sponsor-registration") throw new Error("A sponsor proof belongs in base.feePayer");
   const bytes = validatedFalconTransactionBytes(intent, signer);
-  if (!verifyFalconSignature(bs58.decode(signer.publicKey), bytes, signature)) throw new Error("Invalid Falcon proof");
+  if (!verifyFalconSignature(decodeFalcon1024Key(signer.publicKey), bytes, signature)) throw new Error("Invalid Falcon proof");
   return { authorizerAddress: signer.address, publicKey: signer.publicKey, walletHash: signer.walletHash,
     signature: bytesToHex(signature), ...(intent.role.kind === "pay" ? { inputSlot: intent.role.inputSlot } : {}) };
 }

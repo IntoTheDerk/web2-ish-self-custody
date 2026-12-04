@@ -71,9 +71,9 @@ W2SC_CHROMIUM=/path/to/chrome node scripts/test-falcon-browser.mjs "$out"
 ## Adopting Falcon accounts
 
 1. Pin the same reviewed Web2ish commit in the frontend and backend. Install `kalvora.js@0.0.2-alpha.1` in components that use chain wallets.
-2. Set up the Falcon identity service in a fresh table prefix with a new service profile ID. Use `signInFalcon512ExternalSalt` on both sides. Run migrations and verify `GET /profile` against the compiled profile, application and network IDs. [Service setup and client example](../README.md#quick-start)
+2. Set up the Falcon-1024 identity service in a fresh table prefix with a new service profile ID. The server defaults to `signInFalcon1024ExternalSalt`. Pin this profile in the client. Run migrations and verify `GET /profile` against the compiled profile, application and network IDs. [Service setup and client example](../README.md#quick-start)
 3. Enroll a user from a registration challenge. With per-account salts, save the returned account setup and use `withAccountWallet` with that setup. Finish a login from another browser session.
 4. Back up an independent recovery seed, enroll its public key with both proofs, and rehearse recovery. Verify that the old login stops working and the replacement key signs in.
 5. Recover the registered wallet separately. Compare its full descriptor with the enrollment record before displaying the address for deposits. A new sign-in profile changes a password-derived wallet's application secret. An existing address needs its original recovery material.
 
-Older deployments that use Ed25519 can keep their v0.18 pin, data and matching client/server versions. [v0.18 integration guide](https://github.com/IntoTheDerk/web2-ish-self-custody/blob/v0.18.0-alpha.0/docs/INTEGRATION.md)
+Use the original SDK to access Ed25519 (v0.18) and Falcon-512 (v0.19) credentials or move funds from a 512 wallet. Enroll independent 1024 account and recovery keys, register the new chain address, and verify its recovery before transferring assets. [v0.19 integration guide](https://github.com/IntoTheDerk/web2-ish-self-custody/blob/v0.19.0-alpha.0/docs/INTEGRATION.md)
