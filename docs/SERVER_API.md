@@ -25,7 +25,7 @@ All routes below use the identity router's usual session and origin checks.
 Check the returned account UUID, service profile, chain ID, full descriptor,
 expiry, expected revision and envelope digest against the user's approved
 enrollment. Sign `falconEnrollmentMessage(challenge)` with the account's
-currently enrolled Falcon-512 sign-in key. Use the Falcon worker's `sign-enrollment`
+currently enrolled Falcon-1024 sign-in key. Use the Falcon worker's `sign-enrollment`
 operation for the second signature. These helpers are exported from
 `web2-ish-self-custody/chains/kalvora-falcon`. The service verifies both proofs,
 derives the address again, and consumes the challenge with a revision-checked
@@ -53,7 +53,7 @@ local unlock material. The host chooses a default wallet after that recovery
 check and chain registration. Setting `allowWrites: false` on the deployment
 keeps both read routes available during rollback.
 
-The service authenticates accounts with `signInFalcon512ExternalSalt`. Its
+The service authenticates accounts with `signInFalcon1024ExternalSalt`. Its
 `wallets` response field and `IdentityWallet` type describe enrolled account
 keys. Registered Kalvora wallets have independent keys and a separate API.
 
@@ -61,7 +61,7 @@ Choose `service-deterministic` for a shared public salt or
 `per-account-deterministic` for a per-account salt supplied in the challenge's
 `walletSetup`. The service supports optional key rotation, recovery keys,
 account resets and a host-verified second factor in both modes. Keep historical
-Ed25519 accounts on their earlier SDK and database namespace. Create a new
+Falcon-512 accounts on v0.19 and Ed25519 accounts on their earlier SDK and database namespace. Create a new
 service profile ID and table prefix before enrolling Falcon accounts.
 
 See [account wallet modes](WALLET_MODES.md), [account changes](#account-changes-and-recovery-keys-opt-in),
@@ -90,7 +90,7 @@ The service keeps the public account data required to verify a password-derived 
 - immutable account UUID/salt setup and wallet policy (migration 5)
 - with registered wallets enabled, the chain descriptor and revision, and an
   encrypted wallet envelope when the host enables vault storage
-- with recovery keys enabled, the raw Falcon-512 recovery public key, status
+- with recovery keys enabled, the raw Falcon-1024 recovery public key, status
   and timestamps, plus SHA-256 digests of recovery tokens
 - each account's two reset settings and, with account resets enabled, its reset
   rows: their kind, times, attempt count, the initiating session's id and the
@@ -106,25 +106,26 @@ at the cost of scrypt per guess. See [the security model](SECURITY_MODEL.md).
 
 ### Serviceable profiles
 
-The public service accepts the bundled `signInFalcon512ExternalSalt` profile.
-Startup checks the codec's encode/decode round trip on a Falcon-512 key. The
+Omitting `profile` selects the bundled `signInFalcon1024ExternalSalt` profile.
+Hosts can pass that profile explicitly. The public service refuses other suites.
+Startup checks the codec's encode/decode round trip on a Falcon-1024 key. The
 service checks the immutable stored profile before reading or changing accounts
 and refuses an incompatible namespace with `invalid-service-profile`.
 
 | Field | Required value |
 | --- | --- |
-| Profile ID | `web2ish-sign-in-falcon512-external-salt-v1` |
-| Codec ID | `web2ish-sign-in-falcon512-hex-v1` |
-| Curve | `falcon512` |
-| Algorithm | `scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon512-padded-external-32-v1` |
+| Profile ID | `web2ish-sign-in-falcon1024-external-salt-v1` |
+| Codec ID | `web2ish-sign-in-falcon1024-hex-v1` |
+| Curve | `falcon1024` |
+| Algorithm | `scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon1024-padded-external-32-v1` |
 | Scrypt | N=262144, r=8, p=1, dkLen=32 |
-| Public key | `F_` followed by 1794 lowercase hex characters encoding the 897-byte Falcon-512 key |
-| Account address | SHA-256 of those 897 bytes, encoded as 64 lowercase hex characters |
-| Signature | Padded Falcon-512, 666 bytes encoded as 1332 lowercase hex characters |
+| Public key | `F_` followed by 3586 lowercase hex characters encoding the 1793-byte Falcon-1024 key |
+| Account address | SHA-256 of those 1793 bytes, encoded as 64 lowercase hex characters |
+| Signature | Padded Falcon-1024, 1280 bytes encoded as 2560 lowercase hex characters |
 
 Migration 1 binds the profile, curve, algorithm and KDF to the service salt.
 Migration 2 binds the account's public key to the profile and codec. Migration
-16 enables sign-in and recovery key encodings for a Falcon account namespace.
+17 enables sign-in and recovery key encodings for a Falcon account namespace.
 The optional chain-wallet associations use migration 15.
 
 ## Registration sequence
@@ -151,8 +152,8 @@ The client derives. The server verifies. No step reverses that.
 7. **Client** derives the wallet inside a dedicated worker from the username,
    the password bytes, and the published salt. The password and the seed never
    leave the worker.
-8. **Client** signs the raw UTF-8 bytes of the challenge message with padded Falcon-512,
-   producing a 666-byte signature, lowercase hex on the wire.
+8. **Client** signs the raw UTF-8 bytes of the challenge message with padded Falcon-1024,
+   producing a 1280-byte signature, lowercase hex on the wire.
 9. **Client** `POST /accounts` with the username, address, public key,
    `challengeId`, and signature. It then zeroes its password buffer and drops
    the wallet scope.
@@ -241,11 +242,11 @@ Public. No request body.
 
 ```json
 {
-  "serviceProfileId": "example-app-falcon-account-v1",
-  "profileId": "web2ish-sign-in-falcon512-external-salt-v1",
-  "codecId": "web2ish-sign-in-falcon512-hex-v1",
-  "algorithm": "scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon512-padded-external-32-v1",
-  "curve": "falcon512",
+  "serviceProfileId": "example-app-falcon1024-account-v1",
+  "profileId": "web2ish-sign-in-falcon1024-external-salt-v1",
+  "codecId": "web2ish-sign-in-falcon1024-hex-v1",
+  "algorithm": "scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon1024-padded-external-32-v1",
+  "curve": "falcon1024",
   "applicationId": "example-app",
   "networkId": "kalvora-mainnet",
   "publicSaltHex": "3f8a…64 hex characters…c1",
@@ -278,7 +279,7 @@ Public.
   "id": "3a1f7c2e-9b64-4f0d-8c5a-1e2d3f4a5b6c",
   "purpose": "login",
   "usernameNormalized": "ada@example.org",
-  "message": "web2-ish-self-custody auth challenge falcon512 v2\nexample-app-falcon-account-v1\n…",
+  "message": "web2-ish-self-custody auth challenge falcon1024 v1\nexample-app-falcon1024-account-v1\n…",
   "expiresAt": "2026-08-07T18:24:05.000Z"
 }
 ```
@@ -295,10 +296,10 @@ Public. Registration. Returns `201`.
   "username": "ada@example.org",
   "displayName": "Ada",
   "email": "ada@example.org",
-  "address": "47a87e19b240193104afbfbade31719741791098fcec8e7af48baaad963ce2d0",
-  "publicKey": "F_09…1794 lowercase hex characters in total…",
+  "address": "bb9e0090826108dbe5fe3a4616f3af03ad2edd4671fcdb2a2e2d94f05740a0e7",
+  "publicKey": "F_0a…3586 lowercase hex characters in total…",
   "challengeId": "3a1f7c2e-9b64-4f0d-8c5a-1e2d3f4a5b6c",
-  "signature": "39…1332 lowercase hex characters in total…"
+  "signature": "3a…2560 lowercase hex characters in total…"
 }
 ```
 
@@ -309,7 +310,7 @@ confirmed, when the deployment sets `requireVerifiedEmail`.
 {
   "account": {
     "id": "8d2c…",
-    "serviceProfileId": "example-app-falcon-account-v1",
+    "serviceProfileId": "example-app-falcon1024-account-v1",
     "usernameNormalized": "ada@example.org",
     "displayName": "Ada",
     "email": "ada@example.org",
@@ -321,16 +322,16 @@ confirmed, when the deployment sets `requireVerifiedEmail`.
   "wallet": {
     "id": "6b0e…",
     "accountId": "8d2c…",
-    "serviceProfileId": "example-app-falcon-account-v1",
-    "profileId": "web2ish-sign-in-falcon512-external-salt-v1",
-    "codecId": "web2ish-sign-in-falcon512-hex-v1",
-    "curve": "falcon512",
+    "serviceProfileId": "example-app-falcon1024-account-v1",
+    "profileId": "web2ish-sign-in-falcon1024-external-salt-v1",
+    "codecId": "web2ish-sign-in-falcon1024-hex-v1",
+    "curve": "falcon1024",
     "applicationId": "example-app",
     "networkId": "kalvora-mainnet",
-    "address": "47a87e19b240193104afbfbade31719741791098fcec8e7af48baaad963ce2d0",
-    "addressNormalized": "47a87e19b240193104afbfbade31719741791098fcec8e7af48baaad963ce2d0",
-    "publicKey": "F_09…1794 lowercase hex characters in total…",
-    "fingerprint": "47A8 7E19 B240 1931",
+    "address": "bb9e0090826108dbe5fe3a4616f3af03ad2edd4671fcdb2a2e2d94f05740a0e7",
+    "addressNormalized": "bb9e0090826108dbe5fe3a4616f3af03ad2edd4671fcdb2a2e2d94f05740a0e7",
+    "publicKey": "F_0a…3586 lowercase hex characters in total…",
+    "fingerprint": "BB9E 0090 8261 08DB",
     "isPrimary": true,
     "createdAt": "2026-08-07T18:24:07.000Z"
   },
@@ -361,7 +362,7 @@ Public. Login. Returns `200`.
 {
   "username": "ada@example.org",
   "challengeId": "3a1f7c2e-9b64-4f0d-8c5a-1e2d3f4a5b6c",
-  "signature": "39…1332 lowercase hex characters in total…"
+  "signature": "3a…2560 lowercase hex characters in total…"
 }
 ```
 
@@ -866,11 +867,11 @@ derives from this account's username.
 ### Strict verification
 
 Account changes sign the UTF-8 bytes of `buildAccountChangeMessage` under
-`web2-ish-self-custody account change v2`. Each signature must be exactly
-1332 lowercase hex characters. The service verifies the padded Falcon-512
+`web2-ish-self-custody account change falcon1024 v3`. Each signature must be exactly
+2560 lowercase hex characters. The service verifies the padded Falcon-1024
 signature against its bound principal and checks the canonical key encoding
 before account lookup. The sign-in principal carries an `F_` identifier.
-The recovery principal carries the raw 1794-character lowercase hex public
+The recovery principal carries the raw 3586-character lowercase hex public
 key. The server rejects malformed, truncated and cross-domain proofs.
 
 ### Errors
@@ -1430,7 +1431,7 @@ The signed message is UTF-8 text: eight fields joined by single `\n` (U+000A).
 There is no trailing newline, no BOM, and no `\r`.
 
 ```
-1  web2-ish-self-custody auth challenge falcon512 v2     fixed domain string
+1  web2-ish-self-custody auth challenge falcon1024 v1     fixed domain string
 2  <serviceProfileId>
 3  <applicationId>
 4  <networkId>
@@ -1453,7 +1454,7 @@ Field values:
 
 | field | value |
 | --- | --- |
-| `serviceProfileId` | `example-app-falcon-account-v1` |
+| `serviceProfileId` | `example-app-falcon1024-account-v1` |
 | `applicationId` | `example-app` |
 | `networkId` | `kalvora-mainnet` |
 | `purpose` | `login` |
@@ -1464,8 +1465,8 @@ Field values:
 The exact message is the following eight lines, ending at the last character of the timestamp.
 
 ```text
-web2-ish-self-custody auth challenge falcon512 v2
-example-app-falcon-account-v1
+web2-ish-self-custody auth challenge falcon1024 v1
+example-app-falcon1024-account-v1
 example-app
 kalvora-mainnet
 login
@@ -1477,15 +1478,15 @@ ada@example.org
 ### Signature conventions
 
 The client signs the raw UTF-8 bytes with `signExactMessageUnsafe`.
-Encode the 666-byte padded Falcon-512 signature as 1332 lowercase hex
+Encode the 1280-byte padded Falcon-1024 signature as 2560 lowercase hex
 characters. Uppercase, whitespace, incorrect lengths and invalid signatures
 fail verification.
 
 ### Address and public key binding
 
-`canonicalWalletIdentity(signInFalcon512Codec, { publicKey, address })`
-decodes a canonical `F_` identifier and recomputes the address. The 897-byte
-public key has header 0x09 and 512 coefficients below 12289. The address is
+`canonicalWalletIdentity(signInFalcon1024Codec, { publicKey, address })`
+decodes a canonical `F_` identifier and recomputes the address. The 1793-byte
+public key has header 0x0a and 1024 coefficients below 12289. The address is
 the lowercase hexadecimal SHA-256 digest of the raw public key. A malformed
 identifier yields `invalid-public-key`. A mismatch against the trimmed
 submitted address yields `invalid-address`. The server records the canonical
@@ -1613,7 +1614,7 @@ Invariants: the `<p>_account_wallets_binding` CHECK pins `profile_id`,
 at migration time, so a wallet from a different derivation namespace *or a
 different address encoding* cannot be stored here at all;
 `char_length(address) BETWEEN 8 AND 128`; `address_normalized = lower(address)`;
-`octet_length(public_key) = 1796` with an `F_09` prefix and lowercase hex body; `UNIQUE (service_profile_id,
+`octet_length(public_key) = 3588` with an `F_0a` prefix and lowercase hex body; `UNIQUE (service_profile_id,
 address_normalized)` means one address enrolls once per service; a partial
 unique index on `(account_id) WHERE is_primary` allows exactly one primary
 wallet per account without needing a trigger.
@@ -1711,11 +1712,12 @@ locks the account before it reads the account's sessions.
 ### `<p>_account_recovery_keys` (migration 7)
 
 `id uuid` (PK), `account_id` (FK, cascade), `service_profile_id` (FK),
-`public_key` (1794 lowercase hex characters starting with `09`), `status` (`active`, `used` or `removed`),
+`public_key` (3586 lowercase hex characters starting with `0a`), `status` (`active`, `used` or `removed`),
 `created_at`, `used_at`, `removed_at`. CHECKs tie `used_at` to `used` and
-`removed_at` to `removed`. `UNIQUE (service_profile_id, public_key)` keeps every
-key the service has seen, so none is enrolled twice, and the partial unique
-index `<p>_account_recovery_keys_active_idx` on `(account_id) WHERE status =
+`removed_at` to `removed`. Migration 17 creates a unique index on the service
+profile ID and SHA-256 of the decoded public key. This keeps the index entry
+small enough for PostgreSQL and reserves each key across all enrollments in
+that namespace. The partial unique index `<p>_account_recovery_keys_active_idx` on `(account_id) WHERE status =
 'active'` allows one active key per account. Used and removed keys are kept, so
 `<p>_account_recovery_keys_account_idx` on `(account_id, created_at DESC)`
 serves `recoveryStatus` and the account-delete cascade without scanning every
@@ -1808,7 +1810,7 @@ The config surface is:
 ```ts
 type IdentityServiceConfig = {
   serviceProfileId: string;
-  profile: DerivationProfile;   // pass signInFalcon512ExternalSalt
+  profile?: DerivationProfile;   // pass signInFalcon1024ExternalSalt
   applicationId: string;
   networkId: string;
   tablePrefix?: string;
@@ -1841,7 +1843,7 @@ type SecondFactorIdentityServiceConfig = Omit<IdentityServiceConfig, "secondFact
 };
 ```
 
-`profile` is the profile **object**, not an id string. There is no registry to
+When supplied, `profile` is the profile **object**, not an id string. There is no registry to
 resolve an id against, which is deliberate: the profile's KDF parameters,
 algorithm label, domain strings, and codec all arrive as one reviewed unit that
 a config value cannot partially override.
@@ -1880,7 +1882,7 @@ which throws `invalid-service-profile` rather than silently clamping:
 ```ts
 // app/api/identity/[...path]/route.ts
 import { neon } from "@neondatabase/serverless";
-import { signInFalcon512ExternalSalt } from "web2-ish-self-custody";
+import { signInFalcon1024ExternalSalt } from "web2-ish-self-custody";
 import {
   createIdentityRouter,
   createNeonIdentityService,
@@ -1890,9 +1892,9 @@ const service = createNeonIdentityService({
   neon,
   connectionString: process.env.DATABASE_URL!,
   config: {
-    serviceProfileId: "example-app-falcon-account-v1",
-    tablePrefix: "example_falcon_accounts",
-    profile: signInFalcon512ExternalSalt,
+    serviceProfileId: "example-app-falcon1024-account-v1",
+    tablePrefix: "example_falcon1024_accounts",
+    profile: signInFalcon1024ExternalSalt,
     applicationId: "example-app",
     networkId: "kalvora-mainnet",
   },
@@ -1952,7 +1954,7 @@ interactive transactions. Consequences an operator must respect:
 ```ts
 import { createServer } from "node:http";
 import { Pool } from "pg";
-import { signInFalcon512ExternalSalt } from "web2-ish-self-custody";
+import { signInFalcon1024ExternalSalt } from "web2-ish-self-custody";
 import {
   createIdentityRouter,
   createPgIdentityService,
@@ -1962,9 +1964,9 @@ import {
 const service = createPgIdentityService({
   pool: new Pool({ connectionString: process.env.DATABASE_URL, max: 10 }),
   config: {
-    serviceProfileId: "example-app-falcon-account-v1",
-    tablePrefix: "example_falcon_accounts",
-    profile: signInFalcon512ExternalSalt,
+    serviceProfileId: "example-app-falcon1024-account-v1",
+    tablePrefix: "example_falcon1024_accounts",
+    profile: signInFalcon1024ExternalSalt,
     applicationId: "example-app",
     networkId: "kalvora-mainnet",
   },

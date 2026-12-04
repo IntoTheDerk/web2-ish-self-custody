@@ -1,7 +1,7 @@
 import bs58 from "bs58";
 import {
   createWalletVaultWithRecoveryCodes, generateFalconRecoverySeed, openWalletVaultWithRecoveryCode,
-  signInFalcon512Codec, signInFalcon512ExternalSalt, withAccountWallet, withFalconRecoveryKey,
+  signInFalcon1024Codec, signInFalcon1024ExternalSalt, withAccountWallet, withFalconRecoveryKey,
 } from "web2-ish-self-custody";
 import { runFalconOperation } from "web2-ish-self-custody/chains/kalvora-falcon";
 import { prepareFalconTransaction, falconDraftProof } from "web2-ish-self-custody/chains/kalvora-intent";
@@ -22,7 +22,7 @@ window.falconTest = {
     const password = new TextEncoder().encode("Browser-only credential for the Falcon fixture");
     const message = new TextEncoder().encode(challenge);
     try {
-      return await withAccountWallet(setup, signInFalcon512ExternalSalt, password, wallet => ({
+      return await withAccountWallet(setup, signInFalcon1024ExternalSalt, password, wallet => ({
         address: wallet.identity.address, publicKey: wallet.identity.publicKey,
         signature: Array.from(wallet.signExactMessageUnsafe(message)),
       }));
@@ -38,10 +38,10 @@ window.falconTest = {
         publicKey: key.publicKeyHex, signature: Array.from(key.signExactMessageUnsafe(message)),
       }));
       const { vault, recoveryCodes } = await createWalletVaultWithRecoveryCodes({
-        seed: vaultSeed, profile: signInFalcon512ExternalSalt, username: "browser-alice",
+        seed: vaultSeed, profile: signInFalcon1024ExternalSalt, username: "browser-alice",
         context: { applicationId: "browser-test", networkId: "kal_proto" }, password: unlock, recoveryCodeCount: 1,
       });
-      const backup = await openWalletVaultWithRecoveryCode(vault, recoveryCodes[0], signInFalcon512Codec,
+      const backup = await openWalletVaultWithRecoveryCode(vault, recoveryCodes[0], signInFalcon1024Codec,
         wallet => ({ address: wallet.identity.address, publicKey: wallet.identity.publicKey,
           signature: Array.from(wallet.signExactMessageUnsafe(message)) }));
       return { proof, backup };

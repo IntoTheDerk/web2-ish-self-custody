@@ -2,7 +2,7 @@
 
 ## Security objective
 
-Web2ish derives a Falcon-512 account key on the client for sign-in. The optional account recovery key uses its own independently generated 32-byte seed. Each synchronous signing callback limits how long SDK-owned secret buffers remain accessible. The browser and application must be trusted while they hold those secrets.
+Web2ish derives a Falcon-1024 account key on the client for sign-in. The optional account recovery key uses its own independently generated 32-byte seed. Each synchronous signing callback limits how long SDK-owned secret buffers remain accessible. The browser and application must be trusted while they hold those secrets.
 
 A separate Falcon HD v2 key authorizes chain transactions. A wallet vault can preserve its root through an account password change or reset. Recovering an account rebinds its sign-in key. Restoring its chain wallet still requires the original derivation inputs or the encrypted root and a valid unlock credential. [Wallet modes](WALLET_MODES.md)
 
@@ -148,7 +148,7 @@ Account access and chain custody can fail independently. An authorized rotation 
 
 ## Sign-in profile
 
-`signInFalcon512ExternalSalt` derives the sign-in key. The account service binds its `F_` public identifier, SHA-256 address, profile and codec. Optional wallet enrollment independently proves possession of both the sign-in and chain keys, and can store the encrypted chain-wallet envelope when explicitly enabled. [Protocol](PROTOCOL.md#account-sign-in-profile)
+`signInFalcon1024ExternalSalt` derives the sign-in key. The account service binds its `F_` public identifier, SHA-256 address, profile and codec. Optional wallet enrollment independently proves possession of both the sign-in and chain keys, and can store the encrypted chain-wallet envelope when explicitly enabled. [Protocol](PROTOCOL.md#account-sign-in-profile)
 
 | Property | Consequence |
 | --- | --- |
@@ -156,7 +156,7 @@ Account access and chain custody can fail independently. An authorized rotation 
 | Key separation | The sign-in key, an application's labeled secrets and a randomly generated recovery key have different roles. Learning the password and the complete derivation inputs exposes the deterministic branches. Recovery of the sign-in account alone does not decrypt an independently protected vault. |
 | Profile changes | The password, username, application, network, external salt and profile domains determine the sign-in key. Pin each deployment's inputs. Compare the derived sign-in identity to the enrolled one before using a derived chain wallet. |
 | Client memory | Run one password derivation at a time in a dedicated worker. The SDK clears secret-key and intermediate buffers that it owns after a synchronous operation. Copies made by application code are the application's responsibility. |
-| Historical accounts | Programs that use the Ed25519 credentials from v0.18 can keep that version pinned. A new Falcon enrollment has a different key. |
+| Historical accounts | Falcon-512 account credentials belong to v0.19, and Ed25519 credentials to v0.18. Each can be used with its original pinned SDK. A Falcon-1024 enrollment creates a new key and uses its own profile namespace. |
 
 ## Account changes
 
@@ -167,7 +167,7 @@ each is authorized by signatures over the
 
 | property | consequence |
 | --- | --- |
-| Pinned Falcon-512 proofs | Account and recovery proofs cover the v2 message under the service's pinned account profile. The current service accepts canonical 897-byte Falcon-512 public keys and 666-byte padded signatures in lowercase hex. Account enrollment and changes requiring a new key also verify proof of possession. |
+| Pinned Falcon-1024 proofs | Account and recovery proofs cover the v3 message under the service's pinned account profile. The current service accepts canonical 1,793-byte Falcon-1024 public keys and 1,280-byte padded signatures in lowercase hex. Account enrollment and changes requiring a new key also verify proof of possession. |
 | Proof of the password, not a session | A stolen session token alone cannot rotate the key, make a signed email change (`changeEmail`), or add or remove a recovery key: each needs a fresh signature by the enrolled key over a single-use challenge. `updateAccount` and the router's `PATCH /accounts/me` still change the email with a session alone and report nothing to `onSecurityEvent`; a host that treats the email as a security channel refuses `email` there and changes it only through `changeEmail`. A session can still list and revoke sessions. |
 | One statement | Each change re-checks its session or recovery token, the account's `active` status and the enrolled key under row locks, and revokes sessions in the same statement. A signed-in change whose enrolled key a rotation or a recovery moved before its statement locked the key is refused (`stale-key`), and of two completions of one recovery the second gets the uniform `invalid-signature`. Other concurrent changes apply one after the other ([details](SERVER_API.md#statements-and-lock-order)). |
 | Other sessions end | A rotation revokes every other session of the account and a recovery revokes every session. Login locks the account and rechecks the enrolled key before issuing a session, so a concurrent key replacement cannot leave a newly issued old-key session outside the completion's revocation snapshot. |

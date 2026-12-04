@@ -1,10 +1,10 @@
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { falcon512padded } from "@noble/post-quantum/falcon.js";
+import { falcon1024padded } from "@noble/post-quantum/falcon.js";
 import { FalconKey } from "kalvora.js/wallet";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildFalconAccountChangeMessage, type AccountChangeAction } from "../../src/accountChange.js";
-import { generateFalconRecoverySeed, signInFalcon512ExternalSalt as profile, withFalconRecoveryKey } from "../../src/falconAccount.js";
+import { generateFalconRecoverySeed, signInFalcon1024ExternalSalt as profile, withFalconRecoveryKey } from "../../src/falconAccount.js";
 import { falconEnrollmentMessage } from "../../src/falconEnrollment.js";
 import { createIdentityService, pgDriver, type IdentityService } from "../../src/server/public.js";
 
@@ -19,12 +19,12 @@ let client: Client;
 let service: IdentityService;
 
 function newCredential() {
-  const key = falcon512padded.keygen();
+  const key = falcon1024padded.keygen();
   const publicKey = profile.codec.encodePublicKey(key.publicKey);
   return {
     enrolled: { publicKey, address: profile.codec.encodeAddress(key.publicKey) },
     principal: `key:${publicKey}`,
-    sign: (message: string | Uint8Array) => bytesToHex(falcon512padded.sign(
+    sign: (message: string | Uint8Array) => bytesToHex(falcon1024padded.sign(
       typeof message === "string" ? encoder.encode(message) : message, key.secretKey,
     )),
     clear: () => key.secretKey.fill(0),
@@ -83,8 +83,8 @@ describe.skipIf(!url)("Falcon account authority on PostgreSQL", () => {
       });
       const token = registered.session.token;
       const wallets = service.falconWallets!;
-      const chain = FalconKey.fromSeed(new Uint8Array(64).fill(5));
-      const descriptor = { scheme: "Kalvora Falcon HD v2" as const, variant: 1 as const, walletHash: 1 as const,
+      const chain = FalconKey.fromSeed(new Uint8Array(64).fill(5), { variant: 2 });
+      const descriptor = { scheme: "Kalvora Falcon HD v2" as const, variant: 2 as const, walletHash: 1 as const,
         accountIndex: 0, address: chain.address, publicKey: chain.publicKey };
       const challenge = await wallets.challenge(token, { descriptor, vaultDigest: null, expectedRevision: 0 });
       const bytes = falconEnrollmentMessage(challenge);
@@ -100,7 +100,7 @@ describe.skipIf(!url)("Falcon account authority on PostgreSQL", () => {
         challengeId: rotation.id, newKey: rotated.enrolled,
         authorizerSignature: current.sign(rotation.message), subjectSignature: rotated.sign(rotation.message),
       });
-      expect(updated.wallets[0]).toMatchObject({ ...rotated.enrolled, curve: "falcon512" });
+      expect(updated.wallets[0]).toMatchObject({ ...rotated.enrolled, curve: "falcon1024" });
 
       const enrollment = await change("recovery-key-enrollment", rotated.principal, recoveryPrincipal);
       await service.enrollRecoveryKey(token, {
@@ -117,7 +117,7 @@ describe.skipIf(!url)("Falcon account authority on PostgreSQL", () => {
         challengeId: reset.id, newKey: replacement.enrolled,
         authorizerSignature: recoverSign(reset.message), subjectSignature: replacement.sign(reset.message),
       });
-      expect(result.wallets[0]).toMatchObject({ ...replacement.enrolled, curve: "falcon512" });
+      expect(result.wallets[0]).toMatchObject({ ...replacement.enrolled, curve: "falcon1024" });
       expect(result.revokedSessionIds).toContain(registered.session.session.id);
       await expect(service.authenticateRecovery(recovery.recoveryToken)).rejects.toMatchObject({ code: "invalid-signature" });
       const login = await service.createChallenge(username, "login");

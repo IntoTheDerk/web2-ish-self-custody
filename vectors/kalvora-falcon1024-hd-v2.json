@@ -1,0 +1,14 @@
+{
+  "rootFixture": "https://github.com/IntoTheDerk/web2-ish-self-custody/blob/v0.19.0-alpha.0/vectors/kalvora-falcon-v1.json",
+  "scheme": "Kalvora Falcon HD v2",
+  "variant": 2,
+  "walletHash": 1,
+  "deterministic": {
+    "accountIndex": 0,
+    "address": "EzDg2aGPHToYu172kC4Xm1rwa38sz14vRwbUnP6mHMTM"
+  },
+  "randomRoot": {
+    "accountIndex": 1,
+    "address": "DpqBUSyRocHyEXA8ULr8hD6xKaQKJ2PEJYMdAMkg6Lf2"
+  }
+}

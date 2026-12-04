@@ -1,7 +1,7 @@
 import { hexToBytes } from "@noble/hashes/utils.js";
-import { falcon512padded } from "@noble/post-quantum/falcon.js";
+import { falcon1024padded } from "@noble/post-quantum/falcon.js";
 import { utf8 } from "../encoding.js";
-import { isCanonicalFalcon512PublicKey } from "../falconAccount.js";
+import { isCanonicalFalcon1024PublicKey } from "../falconAccount.js";
 import type { DerivationProfile } from "../profile.js";
 import { retiredAccountKeys } from "../retiredAccountKeys.js";
 import { IdentityError } from "./errors.js";
@@ -13,8 +13,8 @@ export function assertAccountPublicKey(
   field = "publicKey",
 ): void {
   if (curve === "ed25519" && retiredAccountKeys.acceptsPublicKey(publicKey)) return;
-  if (curve !== "falcon512" || !isCanonicalFalcon512PublicKey(publicKey)) {
-    throw new IdentityError(`${field} must be a canonical Falcon-512 public key.`, "invalid-public-key");
+  if (curve !== "falcon1024" || !isCanonicalFalcon1024PublicKey(publicKey)) {
+    throw new IdentityError(`${field} must be a canonical Falcon-1024 public key.`, "invalid-public-key");
   }
 }
 
@@ -25,11 +25,11 @@ export function verifyAccountSignature(
   signature: string,
 ): boolean {
   if (curve === "ed25519") return retiredAccountKeys.verifyChange(signature, message, publicKey);
-  if (curve !== "falcon512" || typeof signature !== "string" || !/^[0-9a-f]{1332}$/u.test(signature) ||
-      !isCanonicalFalcon512PublicKey(publicKey)) return false;
+  if (curve !== "falcon1024" || typeof signature !== "string" || !/^[0-9a-f]{2560}$/u.test(signature) ||
+      !isCanonicalFalcon1024PublicKey(publicKey)) return false;
   try {
     const bytes = typeof message === "string" ? utf8(message) : message;
-    return falcon512padded.verify(hexToBytes(signature), bytes, publicKey);
+    return falcon1024padded.verify(hexToBytes(signature), bytes, publicKey);
   } catch {
     return false;
   }

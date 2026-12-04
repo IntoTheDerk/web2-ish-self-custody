@@ -1,7 +1,7 @@
-import { falcon512padded } from "@noble/post-quantum/falcon.js";
+import { falcon1024padded } from "@noble/post-quantum/falcon.js";
 import type { IdentityCodec } from "./codec.js";
 import { DerivationError } from "./errors.js";
-import { falconAccountKeypair, signInFalcon512Codec } from "./falconAccount.js";
+import { falconAccountKeypair, signInFalcon1024Codec } from "./falconAccount.js";
 import type { DerivationProfile } from "./profile.js";
 import { retiredAccountKeys } from "./retiredAccountKeys.js";
 
@@ -44,7 +44,7 @@ export function deriveIdentityFromSeed(
     throw new TypeError("A signing seed must contain exactly 32 bytes.");
   }
 
-  const curve = codec.id === signInFalcon512Codec.id ? "falcon512" : "ed25519";
+  const curve = codec.id === signInFalcon1024Codec.id ? "falcon1024" : "ed25519";
   const { publicKey, secretKey } = accountKeypairFromSeed(seed, curve);
   try {
     return Object.freeze({
@@ -63,13 +63,13 @@ export function accountKeypairFromSeed(seed: Uint8Array, curve: DerivationProfil
   publicKey: Uint8Array;
   secretKey: Uint8Array;
 } {
-  if (curve === "falcon512") return falconAccountKeypair(seed, "sign-in");
+  if (curve === "falcon1024") return falconAccountKeypair(seed, "sign-in");
   if (curve !== "ed25519") throw new DerivationError("Unsupported account signature algorithm.", "invalid-profile");
   return retiredAccountKeys.keypair(seed);
 }
 
 export function signAccountMessage(curve: DerivationProfile["curve"], message: Uint8Array, secretKey: Uint8Array): Uint8Array {
-  if (curve === "falcon512") return falcon512padded.sign(message, secretKey);
+  if (curve === "falcon1024") return falcon1024padded.sign(message, secretKey);
   if (curve === "ed25519") return retiredAccountKeys.sign(message, secretKey);
   throw new DerivationError("Unsupported account signature algorithm.", "invalid-profile");
 }

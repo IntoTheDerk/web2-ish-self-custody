@@ -39,10 +39,10 @@ async function applicationRoot(bytes: Uint8Array): Promise<Uint8Array> {
 }
 
 function derive(root: Uint8Array, options: FalconOptions = {}) {
-  const { accountIndex = 0, variant = 1, walletHash = 1 } = options;
-  if ((variant !== 1 && variant !== 2) || !Number.isInteger(walletHash) || walletHash < 1 ||
+  const { accountIndex = 0, variant = 2, walletHash = 1 } = options;
+  if (variant !== 2 || !Number.isInteger(walletHash) || walletHash < 1 ||
       walletHash > 11 || !Number.isInteger(accountIndex) || accountIndex < 0 || accountIndex > 0x7fffffff) {
-    throw new Error("Unknown Falcon account index, variant or wallet hash.");
+    throw new Error("Expected a Falcon-1024 wallet with a valid account index and wallet hash.");
   }
   const key = FalconKey.fromSeed(root, { scheme: FALCON_HD_V2, accountIndex, variant, walletHash });
   const descriptor: FalconDescriptor = {

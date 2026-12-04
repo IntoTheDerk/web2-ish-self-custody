@@ -1,6 +1,6 @@
 # web2-ish-self-custody
 
-Web2ish gives an application username/password sign-in and a self-custodied Kalvora wallet. In the 0.19 alpha, the account signs in with padded Falcon-512. A separate Falcon key can recover the account, and a Kalvora Falcon HD v2 wallet authorizes network transactions.
+Web2ish gives an application username/password sign-in and a self-custodied Kalvora wallet. Account sign-in, account recovery and registered wallet transactions all use padded Falcon-1024. Each uses a separate key.
 
 ## Install
 
@@ -15,20 +15,20 @@ Pin the full reviewed Git commit in both the client and server lockfiles. The pa
 }
 ```
 
-The 0.18 release has Ed25519 account keys. Legacy applications can keep their pin at `3ae275560f9a6c2eb7fd1e811b7fd04720410fcc`. An application adopting Falcon accounts needs a fresh identity-service namespace and new user enrollment. Keep the registered wallet descriptor and its independent recovery material when carrying an existing on-chain address forward. [v0.18 documentation](https://github.com/IntoTheDerk/web2-ish-self-custody/tree/v0.18.0-alpha.0)
+For an existing Falcon-512 account, recovery credential, or chain wallet, keep the v0.19 client and server pinned to `95fc0eda0560aa6b9f259f9db13bfa85a8cb64b6`. Enroll new Falcon-1024 accounts in a fresh service namespace. On chain, a new 1024 key has a different address and requires its own registration. Funds at a 512 address remain controlled by its original wallet. [v0.19 documentation](https://github.com/IntoTheDerk/web2-ish-self-custody/tree/v0.19.0-alpha.0)
+
+Existing variant-2 (Falcon-1024) chain wallets can still be opened with their original descriptor and encrypted envelope, or their original application secret. Ed25519 applications can continue to use [v0.18](https://github.com/IntoTheDerk/web2-ish-self-custody/tree/v0.18.0-alpha.0).
 
 ## Quick start
 
 Configure the identity service with a distinct PostgreSQL table prefix and service profile ID. Run migrations before serving requests.
 
 ```ts
-import { signInFalcon512ExternalSalt } from "web2-ish-self-custody";
 import { createIdentityService, pgDriver } from "web2-ish-self-custody/server";
 
 const service = createIdentityService(pgDriver(pool), {
-  profile: signInFalcon512ExternalSalt,
-  serviceProfileId: "ka-falcon-v1",
-  tablePrefix: "ka_falcon",
+  serviceProfileId: "ka-falcon1024-v1",
+  tablePrefix: "ka_falcon1024",
   applicationId: "ka",
   networkId: "kal_proto",
   walletMode: "per-account-deterministic",
@@ -40,12 +40,12 @@ await service.migrate();
 For registration and login, pin the service, application, network and profile in the client. Check the returned challenge purpose, normalized username, nonce, expiry and the account setup against those pins. Sign its exact UTF-8 bytes after validating it. The server expects lowercase hex.
 
 ```ts
-import { signInFalcon512ExternalSalt, withAccountWallet } from "web2-ish-self-custody";
+import { signInFalcon1024ExternalSalt, withAccountWallet } from "web2-ish-self-custody";
 
 const password = new TextEncoder().encode(userSuppliedPassword);
 try {
   const proof = await withAccountWallet(
-    checkedChallenge.walletSetup, signInFalcon512ExternalSalt, password,
+    checkedChallenge.walletSetup, signInFalcon1024ExternalSalt, password,
     wallet => ({
       address: wallet.identity.address,
       publicKey: wallet.identity.publicKey,

@@ -86,7 +86,7 @@ export function accountStatus(value: string): "active" | "suspended" {
 }
 
 export function walletCurve(value: string): IdentityWallet["curve"] {
-  if (value === "ed25519" || value === "falcon512") {
+  if (value === "ed25519" || value === "falcon1024") {
     return value;
   }
   throw new IdentityError("Unknown wallet curve.", "invalid-service-profile");

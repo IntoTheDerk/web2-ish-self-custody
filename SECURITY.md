@@ -6,7 +6,7 @@ This package is an unaudited pre-1.0 implementation. Do not represent it as audi
 
 ## Account signatures and recovery
 
-The identity service pins the padded Falcon-512 sign-in profile. Registration, login, recovery and
+The identity service pins the padded Falcon-1024 sign-in profile. Registration, login, recovery and
 reset verify signatures against the enrolled key for the operation. Store a recovery seed separately
 from the sign-in password and wallet recovery material. Whoever controls an enrolled account
 recovery seed can replace the account's sign-in key.
