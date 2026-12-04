@@ -67,9 +67,10 @@ export type SessionResult<T> = T &
   }>;
 
 type LoginFields = Readonly<{ account: IdentityAccount }>;
-type ResetFields = Readonly<{
+type AccountCurve = IdentityWallet["curve"];
+type ResetFields<Curve extends AccountCurve> = Readonly<{
   account: IdentityAccount;
-  wallets: readonly IdentityWallet[];
+  wallets: readonly IdentityWallet<Curve>[];
   revokedSessionIds: readonly string[];
 }>;
 
@@ -80,7 +81,7 @@ export type LoginResult = SessionOrSecondFactor<LoginFields>;
  * What `completeAccountReset` and `completeRecovery` resolve to on an
  * `IdentityService<true>`.
  */
-export type ResetCompletionResult = SessionOrSecondFactor<ResetFields>;
+export type ResetCompletionResult<Curve extends AccountCurve = AccountCurve> = SessionOrSecondFactor<ResetFields<Curve>>;
 
 /**
  * The complete server-side identity surface.
@@ -109,15 +110,15 @@ export type ResetCompletionResult = SessionOrSecondFactor<ResetFields>;
  * The optional `falconWallets` service stores separate registered-wallet
  * descriptors and, with explicit vault storage enabled, client ciphertext.
  */
-export interface IdentityService<SecondFactor extends boolean = false> {
-  readonly config: ResolvedIdentityServiceConfig;
+export interface IdentityService<SecondFactor extends boolean = false, Curve extends AccountCurve = AccountCurve> {
+  readonly config: ResolvedIdentityServiceConfig & { readonly profile: { readonly curve: Curve } };
   readonly falconWallets?: FalconWalletService;
 
   /** Applies pending migrations. Safe to call concurrently and repeatedly. */
   migrate(): Promise<readonly number[]>;
 
   /** Public derivation parameters, including this service's 32-byte salt. */
-  derivationProfile(): Promise<PublishedDerivationProfile>;
+  derivationProfile(): Promise<PublishedDerivationProfile<Curve>>;
 
   /** Server-only: authorize platform access to accountId before calling. */
   getWalletVault(accountId: string, context?: RequestContext): Promise<StoredWalletVault>;
@@ -139,7 +140,7 @@ export interface IdentityService<SecondFactor extends boolean = false> {
   register(
     input: RegistrationInput,
     context?: RequestContext,
-  ): Promise<{ account: IdentityAccount; wallet: IdentityWallet; session: IssuedSession }>;
+  ): Promise<{ account: IdentityAccount; wallet: IdentityWallet<Curve>; session: IssuedSession }>;
 
   /**
    * Verifies a login challenge signature and opens a session. With the
@@ -198,7 +199,7 @@ export interface IdentityService<SecondFactor extends boolean = false> {
   ): Promise<AccountDeletion>;
 
   /** Resolves a bearer token, sliding `last_seen_at`. Throws when invalid. */
-  authenticate(token: string, context?: RequestContext): Promise<AuthenticatedIdentity>;
+  authenticate(token: string, context?: RequestContext): Promise<AuthenticatedIdentity<Curve>>;
 
   revokeSession(token: string, context?: RequestContext): Promise<void>;
 
@@ -302,7 +303,7 @@ export interface IdentityService<SecondFactor extends boolean = false> {
     token: string,
     input: SignInKeyRotationInput,
     context?: RequestContext,
-  ): Promise<{ wallets: readonly IdentityWallet[]; revokedSessionIds: readonly string[] }>;
+  ): Promise<{ wallets: readonly IdentityWallet<Curve>[]; revokedSessionIds: readonly string[] }>;
 
   /**
    * Sets the account's email with a signature by the enrolled key, clearing
@@ -371,7 +372,7 @@ export interface IdentityService<SecondFactor extends boolean = false> {
     recoveryToken: string,
     input: RecoveryCompletionInput,
     context?: RequestContext,
-  ): Promise<SecondFactor extends true ? ResetCompletionResult : SessionResult<ResetFields>>;
+  ): Promise<SecondFactor extends true ? ResetCompletionResult<Curve> : SessionResult<ResetFields<Curve>>>;
 
   /** The caller's account's last 20 audit events: action, time and client label only. */
   listSecurityEvents(token: string, context?: RequestContext): Promise<readonly SecurityEvent[]>;
@@ -468,7 +469,7 @@ export interface IdentityService<SecondFactor extends boolean = false> {
   completeAccountReset(
     input: AccountResetCompletionInput,
     context?: RequestContext,
-  ): Promise<SecondFactor extends true ? ResetCompletionResult : SessionResult<ResetFields>>;
+  ): Promise<SecondFactor extends true ? ResetCompletionResult<Curve> : SessionResult<ResetFields<Curve>>>;
 
   /**
    * Starts a signed-in reset from the caller's session: it becomes
@@ -502,7 +503,7 @@ export interface IdentityService<SecondFactor extends boolean = false> {
     token: string,
     input: SignedInResetCompletionInput,
     context?: RequestContext,
-  ): Promise<{ wallets: readonly IdentityWallet[]; revokedSessionIds: readonly string[] }>;
+  ): Promise<{ wallets: readonly IdentityWallet<Curve>[]; revokedSessionIds: readonly string[] }>;
 
   /**
    * Proves the current password to the host: consumes a `rotation`
@@ -527,7 +528,7 @@ export interface IdentityService<SecondFactor extends boolean = false> {
     context?: RequestContext,
   ): Promise<IdentityAccount>;
 
-  listWallets(accountId: string): Promise<readonly IdentityWallet[]>;
+  listWallets(accountId: string): Promise<readonly IdentityWallet<Curve>[]>;
 
   /**
    * Mints a verification code in the configured `emailVerificationCodeFormat`

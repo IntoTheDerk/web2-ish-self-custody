@@ -1,3 +1,4 @@
+import "./support/withHistoricalAccountKeys.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { describe, expect, it } from "vitest";
 import vector from "../vectors/oprf-salt-v1.json" with { type: "json" };

@@ -315,13 +315,13 @@ export type ResolvedIdentityServiceConfig = Readonly<{
  * Deployment metadata. The service salt is used only in legacy mode; new
  * modes obtain their account setup from the challenge response.
  */
-export type PublishedDerivationProfile = Readonly<{
+export type PublishedDerivationProfile<Curve extends DerivationProfile["curve"] = DerivationProfile["curve"]> = Readonly<{
   serviceProfileId: string;
   profileId: string;
   /** Lets a client confirm it will encode addresses the way the server does. */
   codecId: string;
   algorithm: string;
-  curve: "ed25519";
+  curve: Curve;
   applicationId: string;
   networkId: string;
   publicSaltHex: string;
@@ -352,13 +352,13 @@ export type IdentityAccount = Readonly<{
  * wallet only when the profile is a chain wallet profile; under the sign-in
  * profile it is the account's sign-in key. The name is kept for compatibility.
  */
-export type IdentityWallet = Readonly<{
+export type IdentityWallet<Curve extends DerivationProfile["curve"] = DerivationProfile["curve"]> = Readonly<{
   id: string;
   accountId: string;
   serviceProfileId: string;
   profileId: string;
   codecId: string;
-  curve: "ed25519";
+  curve: Curve;
   applicationId: string;
   networkId: string;
   address: string;
@@ -409,10 +409,10 @@ export type IssuedSession = Readonly<{
   token: string;
 }>;
 
-export type AuthenticatedIdentity = Readonly<{
+export type AuthenticatedIdentity<Curve extends DerivationProfile["curve"] = DerivationProfile["curve"]> = Readonly<{
   account: IdentityAccount;
   /** The account's enrolled keys (see `IdentityWallet`). */
-  wallets: readonly IdentityWallet[];
+  wallets: readonly IdentityWallet<Curve>[];
   session: IdentitySession;
 }>;
 
@@ -493,7 +493,7 @@ export type EmailChangeInput = Readonly<{
 /** `enrollRecoveryKey`: action `recovery-key-enrollment`, subject `recovery-key:<hex>`. */
 export type RecoveryKeyEnrollmentInput = Readonly<{
   challengeId: string;
-  /** The recovery key's raw Ed25519 public key, 64 lowercase hex characters. */
+  /** The raw Falcon-512 recovery public key, 1794 lowercase hex characters. */
   recoveryPublicKey: string;
   authorizerSignature: string;
   /** By the recovery key: proof of possession. */
@@ -531,7 +531,7 @@ export type RecoveryCompletionInput = Readonly<{
 
 /** One recovery key of an account. Only its public half is ever stored. */
 export type IdentityRecoveryKey = Readonly<{
-  /** The raw Ed25519 public key, 64 lowercase hex characters. */
+  /** The raw Falcon-512 public key, 1794 lowercase hex characters. */
   publicKey: string;
   status: "active" | "used" | "removed";
   createdAt: Date;

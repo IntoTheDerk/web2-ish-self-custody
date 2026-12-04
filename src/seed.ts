@@ -1,10 +1,14 @@
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { falcon512padded } from "@noble/post-quantum/falcon.js";
 import type { IdentityCodec } from "./codec.js";
+import { DerivationError } from "./errors.js";
+import { falconAccountKeypair, signInFalcon512Codec } from "./falconAccount.js";
+import type { DerivationProfile } from "./profile.js";
+import { retiredAccountKeys } from "./retiredAccountKeys.js";
 
 export const ED25519_SEED_BYTES = 32;
 
 export type SeedIdentity = Readonly<{
-  curve: "ed25519";
+  curve: DerivationProfile["curve"];
   codecId: string;
   address: string;
   publicKey: string;
@@ -16,7 +20,7 @@ const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 
 /**
- * Derives only the public identity for an existing 32-byte Ed25519 seed.
+ * Derives the public identity for a 32-byte signing seed under its codec.
  *
  * This exists for applications that already generate a random wallet seed and
  * want the same address convention without adopting password derivation — the
@@ -37,19 +41,35 @@ export function deriveIdentityFromSeed(
     typedArrayTagGetter?.call(seed) !== "Uint8Array" ||
     seed.byteLength !== ED25519_SEED_BYTES
   ) {
-    throw new TypeError("An Ed25519 seed must contain exactly 32 bytes.");
+    throw new TypeError("A signing seed must contain exactly 32 bytes.");
   }
 
-  const ownedSeed = Uint8Array.from(seed);
+  const curve = codec.id === signInFalcon512Codec.id ? "falcon512" : "ed25519";
+  const { publicKey, secretKey } = accountKeypairFromSeed(seed, curve);
   try {
-    const publicKeyBytes = ed25519.getPublicKey(ownedSeed);
     return Object.freeze({
-      curve: "ed25519" as const,
+      curve,
       codecId: codec.id,
-      address: codec.encodeAddress(publicKeyBytes),
-      publicKey: codec.encodePublicKey(publicKeyBytes),
+      address: codec.encodeAddress(publicKey),
+      publicKey: codec.encodePublicKey(publicKey),
     });
   } finally {
-    ownedSeed.fill(0);
+    secretKey.fill(0);
   }
+}
+
+/** Package-internal. The caller owns the returned secret key and clears it after use. */
+export function accountKeypairFromSeed(seed: Uint8Array, curve: DerivationProfile["curve"]): {
+  publicKey: Uint8Array;
+  secretKey: Uint8Array;
+} {
+  if (curve === "falcon512") return falconAccountKeypair(seed, "sign-in");
+  if (curve !== "ed25519") throw new DerivationError("Unsupported account signature algorithm.", "invalid-profile");
+  return retiredAccountKeys.keypair(seed);
+}
+
+export function signAccountMessage(curve: DerivationProfile["curve"], message: Uint8Array, secretKey: Uint8Array): Uint8Array {
+  if (curve === "falcon512") return falcon512padded.sign(message, secretKey);
+  if (curve === "ed25519") return retiredAccountKeys.sign(message, secretKey);
+  throw new DerivationError("Unsupported account signature algorithm.", "invalid-profile");
 }

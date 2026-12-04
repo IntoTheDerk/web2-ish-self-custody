@@ -29,7 +29,7 @@ export type DerivationCredentials = Readonly<{
 export type DerivedIdentity = Readonly<{
   profileId: string;
   codecId: string;
-  curve: "ed25519";
+  curve: DerivationProfile["curve"];
   normalizedUsername: string;
   address: string;
   publicKey: string;

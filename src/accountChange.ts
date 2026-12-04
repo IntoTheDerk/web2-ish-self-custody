@@ -1,5 +1,8 @@
+import { hexToBytes } from "@noble/hashes/utils.js";
 import { DerivationError } from "./errors.js";
+import { isCanonicalFalcon512PublicKey } from "./falconAccount.js";
 import { normalizeUsername } from "./normalization.js";
+import type { DerivationProfile } from "./profile.js";
 
 /**
  * The account-change message: the exact bytes a client signs to authorize a
@@ -34,6 +37,8 @@ import { normalizeUsername } from "./normalization.js";
  * edit (docs/PROTOCOL.md#versioning).
  */
 export const ACCOUNT_CHANGE_DOMAIN = "web2-ish-self-custody account change v1";
+/** Falcon-512 account principals use their own immutable message domain. */
+export const FALCON_ACCOUNT_CHANGE_DOMAIN = "web2-ish-self-custody account change v2";
 
 /**
  * The actions this release signs, each with one authorizer and one subject
@@ -91,6 +96,8 @@ export const accountChangeActions: readonly AccountChangeAction[] = Object.freez
 );
 
 export type AccountChangeMessageInput = Readonly<{
+  /** The service profile's curve. Omitting it preserves the historical v1 message. */
+  curve?: DerivationProfile["curve"];
   serviceProfileId: string;
   applicationId: string;
   networkId: string;
@@ -105,6 +112,10 @@ export type AccountChangeMessageInput = Readonly<{
   authorizer: string;
   /** What the change is about, in the action's subject form. */
   subject: string;
+}>;
+
+export type FalconAccountChangeMessageInput = Omit<AccountChangeMessageInput, "curve"> & Readonly<{
+  curve?: "falcon512";
 }>;
 
 const MAX_EMAIL_LENGTH = 254;
@@ -123,6 +134,8 @@ const nonceHexPattern = /^[0-9a-f]{64}$/u;
 /** `key:` and a printable-ASCII public-key identifier of at most 160 characters. */
 const keyPrincipal = /^key:[\x21-\x7e]{1,160}$/u;
 const recoveryKeyPrincipal = /^recovery-key:[0-9a-f]{64}$/u;
+const falconKeyPrincipal = /^key:F_09[0-9a-f]{1792}$/u;
+const falconRecoveryPrincipal = /^recovery-key:09[0-9a-f]{1792}$/u;
 const EMAIL_PREFIX = "email:";
 /** A reset id as the service issues it: a UUID in lowercase hex. */
 const resetIdText = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -169,16 +182,18 @@ function textField(value: unknown, field: string): string {
   return value;
 }
 
-function assertPrincipal(value: string, form: PrincipalForm, field: string): void {
+function assertPrincipal(value: string, form: PrincipalForm, field: string, falcon: boolean): void {
   switch (form) {
     case "key":
-      if (!keyPrincipal.test(value)) {
+      if (!(falcon ? falconKeyPrincipal : keyPrincipal).test(value) ||
+          (falcon && !isCanonicalFalcon512PublicKey(hexToBytes(value.slice("key:F_".length))))) {
         refuse(`${field} must be "key:" followed by the codec's public-key identifier.`);
       }
       return;
     case "recovery-key":
-      if (!recoveryKeyPrincipal.test(value)) {
-        refuse(`${field} must be "recovery-key:" followed by 64 lowercase hex characters.`);
+      if (!(falcon ? falconRecoveryPrincipal : recoveryKeyPrincipal).test(value) ||
+          (falcon && !isCanonicalFalcon512PublicKey(hexToBytes(value.slice("recovery-key:".length))))) {
+        refuse(`${field} must be "recovery-key:" followed by a raw public key in lowercase hex.`);
       }
       return;
     case "email": {
@@ -279,11 +294,15 @@ export function buildAccountChangeMessage(input: AccountChangeMessageInput): str
 
   const authorizer = textField(input.authorizer, "authorizer");
   const subject = textField(input.subject, "subject");
-  assertPrincipal(authorizer, rule.authorizer, "authorizer");
-  assertPrincipal(subject, rule.subject, "subject");
+  if (input.curve !== undefined && input.curve !== "ed25519" && input.curve !== "falcon512") {
+    refuse("Unknown account-change signature algorithm.");
+  }
+  const falcon = input.curve === "falcon512";
+  assertPrincipal(authorizer, rule.authorizer, "authorizer", falcon);
+  assertPrincipal(subject, rule.subject, "subject", falcon);
 
   return [
-    ACCOUNT_CHANGE_DOMAIN,
+    falcon ? FALCON_ACCOUNT_CHANGE_DOMAIN : ACCOUNT_CHANGE_DOMAIN,
     serviceProfileId,
     applicationId,
     networkId,
@@ -294,4 +313,12 @@ export function buildAccountChangeMessage(input: AccountChangeMessageInput): str
     authorizer,
     subject,
   ].join("\n");
+}
+
+/** Builds the current SDK's Falcon account-change transcript without algorithm negotiation. */
+export function buildFalconAccountChangeMessage(input: FalconAccountChangeMessageInput): string {
+  if (input?.curve !== undefined && input.curve !== "falcon512") {
+    refuse("This service requires Falcon-512 account signatures.");
+  }
+  return buildAccountChangeMessage({ ...input, curve: "falcon512" });
 }

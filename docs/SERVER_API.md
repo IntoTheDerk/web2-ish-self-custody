@@ -25,7 +25,7 @@ All routes below use the identity router's usual session and origin checks.
 Check the returned account UUID, service profile, chain ID, full descriptor,
 expiry, expected revision and envelope digest against the user's approved
 enrollment. Sign `falconEnrollmentMessage(challenge)` with the account's
-currently enrolled Ed25519 key. Use the Falcon worker's `sign-enrollment`
+currently enrolled Falcon-512 sign-in key. Use the Falcon worker's `sign-enrollment`
 operation for the second signature. These helpers are exported from
 `web2-ish-self-custody/chains/kalvora-falcon`. The service verifies both proofs,
 derives the address again, and consumes the challenge with a revision-checked
@@ -53,56 +53,29 @@ local unlock material. The host chooses a default wallet after that recovery
 check and chain registration. Setting `allowWrites: false` on the deployment
 keeps both read routes available during rollback.
 
-This module is the server half of any service-salted derivation profile. It owns
-one immutable 32-byte public salt per service, publishes the pinned KDF
-parameters, verifies signatures over single-use challenges, and issues opaque
-sessions. It is the only stateful part of this package.
+The service authenticates accounts with `signInFalcon512ExternalSalt`. Its
+`wallets` response field and `IdentityWallet` type describe enrolled account
+keys. Registered Kalvora wallets have independent keys and a separate API.
 
-That is the legacy default. New deployments can select
-`walletMode: "per-account-deterministic"` or `"random-vault"`. See
-[Account wallet modes](WALLET_MODES.md) for configuration, new client helpers,
-authorized vault download/update routes, and vault password changes and recovery.
-In the deterministic modes the service offers opt-in sign-in-key rotation and
-recovery keys ([account changes](#account-changes-and-recovery-keys-opt-in)),
-and account recovery by email and the signed-in reset
-([account resets](#account-resets-opt-in)), each off unless configured.
-`/profile` reports `walletMode`; in either new mode use `/challenges`'s
-`walletSetup`, not the service salt, to create the wallet.
-An optional [second sign-in factor](#second-sign-in-factor-opt-in) that the
-host verifies gates every session a password proof would issue, and
-[`deleteAccount`](#account-deletion) permanently deletes one account.
+Choose `service-deterministic` for a shared public salt or
+`per-account-deterministic` for a per-account salt supplied in the challenge's
+`walletSetup`. The service supports optional key rotation, recovery keys,
+account resets and a host-verified second factor in both modes. Keep historical
+Ed25519 accounts on their earlier SDK and database namespace. Create a new
+service profile ID and table prefix before enrolling Falcon accounts.
 
-It is chain-agnostic. The deployment hands it a `DerivationProfile` object, and
-every address and public-key operation runs through that profile's
-`IdentityCodec` — there is no encoding convention hardcoded anywhere in this
-module. The examples below use Kalvora because that is the chain that ships in the
-box, not because the service knows what Kalvora is.
-
-The profile is the profile of the key that signs in. Under a chain wallet
-profile, such as the Kalvora profile, the enrolled key is the user's wallet.
-Under the chain-neutral sign-in profile (`signInEd25519ExternalSalt`) it is a
-sign-in key that is not a key on any chain, and the user's wallet, if the
-application has one, never reaches the service. The tables, the wire field
-`wallets` and the `IdentityWallet` type keep their names either way: they hold
-the enrolled key, which is a wallet only when the profile is a chain wallet
-profile.
-
-`src/server/contract.ts` is the authoritative TypeScript surface and
-`src/server/router.ts` the authoritative wire behavior. This document describes
-both.
+See [account wallet modes](WALLET_MODES.md), [account changes](#account-changes-and-recovery-keys-opt-in),
+[account resets](#account-resets-opt-in), and [the second sign-in factor](#second-sign-in-factor-opt-in).
 
 ## Custody model
 
-What the server holds depends on the configured profile: the lists below hold
-for both, and the enrolled key is a wallet only under a chain wallet profile.
+The service keeps the public account data required to verify a password-derived proof.
 
 ### What the server holds
 
 - the per-service 32-byte public salt and the pinned scrypt parameters
 - normalized usernames, display names, optional emails and verification state
-- the enrolled key's public material: address, encoded public key, codec id,
-  fingerprint. Under a chain wallet profile that is the user's wallet; under
-  the sign-in profile it is the sign-in key, and the server holds no chain key
+- the Falcon sign-in address, encoded public key, codec ID and fingerprint
 - single-use challenge nonces with their expiry and consumption state
 - SHA-256 hashes of session tokens and of email verification codes
 - per session, a SHA-256 hash of the user agent and a caller-computed IP hash,
@@ -115,131 +88,44 @@ for both, and the enrolled key is a wallet only under a chain wallet profile.
   `pruneExpired` removes a counter 24 hours after its last update
 - append-only audit rows
 - immutable account UUID/salt setup and wallet policy (migration 5)
-- encrypted vaults and revisions, only when `walletMode` is `random-vault`
-- with recovery keys enabled, each account's recovery public keys (raw Ed25519,
-  with status and times) and SHA-256 digests of recovery tokens (migration 7)
+- with registered wallets enabled, the chain descriptor and revision, and an
+  encrypted wallet envelope when the host enables vault storage
+- with recovery keys enabled, the raw Falcon-512 recovery public key, status
+  and timestamps, plus SHA-256 digests of recovery tokens
 - each account's two reset settings and, with account resets enabled, its reset
   rows: their kind, times, attempt count, the initiating session's id and the
   SHA-256 digest of an emailed reset code (migration 8)
 
-### What the server never holds
+### Private material
 
-- a password or recovery code, or any hash or transform of a password. The
-  enrolled public key itself is the one password verifier it holds in the
-  deterministic modes; in `random-vault` mode each stored vault is another
-  (see below)
-- a plaintext seed, private key, or secret scalar, or an application secret
-- in the deterministic modes, any ciphertext, encrypted vault, or key-escrow
-  blob. `random-vault` mode accepts encrypted wallet material, never a
-  plaintext key: each account's vault, which the server cannot open and which
-  must be access-controlled
-- under the sign-in profile, anything about the user's wallet: no wallet
-  address, public key or signature reaches it, unless the application sends one.
-  The sign-in profile is served only in the deterministic modes;
-  `resolveIdentityServiceConfig` refuses it with `random-vault`
-
-There is no password column, and no recovery secret: the recovery tables hold
-public keys and token digests only, and the reset table code digests only. In the deterministic
-modes no input to any method in `IdentityService` carries secret wallet
-material, so there is no code path in which the service could store it even by
-mistake. In `random-vault` mode registration and `updateWalletVault` accept a
-vault, checked against the enrolled identity and the profile's KDF, but never
-the seed, password or recovery code that opens it.
-
-### Why a stolen database yields no wallet
-
-In the deterministic modes every enrolled key comes from
-`scrypt(entropy, publicSalt, N, r, p, dkLen)`, where `publicSalt` is the
-service's salt or, in `per-account-deterministic` mode, the account's, and
-`entropy` is a domain-separated SHA-512 transcript over the normalized
-username and the user's password bytes, followed by the profile's key step. The
-database holds the salt, the parameters and the enrolled public key. It does not
-hold the password, and the password is the only high-entropy input.
-
-- **Under a chain wallet profile** the enrolled key is the wallet. An attacker
-  with a full dump has exactly what any holder of the public address already
-  has: the ability to run an offline guessing attack against a known public key.
-- **Under the sign-in profile** the enrolled key authenticates the account.
-  With registered Falcon wallets enabled, the database also holds the descriptors
-  users enroll and any ciphertext they authorize for storage. A deterministic wallet can use an
-  application secret of the same scrypt output under a different HKDF domain
-  ([protocol](PROTOCOL.md#part-3--the-sign-in-profile)), so neither the sign-in public
-  key nor any number of its signatures yields it. The offline attack remains:
-  the sign-in public key is a password oracle at scrypt cost, and a correct
-  guess gives the password, from which the public transcript and salt give the
-  wallet. So does a published wallet address, to anyone who also knows the
-  username, with no database at all.
-- **In `random-vault` mode**, which serves chain wallet profiles only, the
-  enrolled key is a random seed rather than a function of the password, so a
-  published address is no password oracle. The database does hold each
-  account's vault: that seed under a random data key, wrapped once by a key
-  stretched from the password at the profile's scrypt cost and once by a key
-  derived from the 256-bit recovery code. The vault is an offline password
-  oracle at that cost, and a correct guess opens it and gives the wallet. It is
-  not published, so stealing the database adds it.
-
-In the deterministic modes, under a chain wallet profile, stealing the
-database does not improve the guessing attack: the salt is not a secret and was
-already published to every client that ever derived, and the public key is the
-address the user shares. Under the sign-in profile it does give the attacker one
-thing that may not be public otherwise: an oracle for every account, including
-accounts whose wallet address was never published. In `random-vault` mode it
-gives the attacker each account's vault, the oracle that mode otherwise keeps
-unpublished. The work per guess is the same.
-
-The corollary is the uncomfortable one and must not be softened: a weak password
-is recoverable by anyone who learns a public address or an enrolled public key
-in the deterministic modes, or who obtains a stored vault in `random-vault`
-mode, and this module cannot detect or prevent that. Deterministic password-derived
-custody is not equivalent to a random wallet seed. See
-[the security model](SECURITY_MODEL.md).
+Clients retain passwords, Falcon private keys, recovery seeds and application
+secrets. A registered wallet envelope requires the client's unlock material.
+Authentication uses a signature over a fresh challenge. A copied database
+still enables offline guesses against a password-derived sign-in public key
+at the cost of scrypt per guess. See [the security model](SECURITY_MODEL.md).
 
 ### Serviceable profiles
 
-Serviceability is a **policy**, not a list of blessed ids. A profile is
-serviceable when the following hold, and `resolveIdentityServiceConfig` checks
-them at construction:
+The public service accepts the bundled `signInFalcon512ExternalSalt` profile.
+Startup checks the codec's encode/decode round trip on a Falcon-512 key. The
+service checks the immutable stored profile before reading or changing accounts
+and refuses an incompatible namespace with `invalid-service-profile`.
 
-1. **`saltPolicy` is `external-32`.** A service exists to own and publish a
-   salt. A profile that derives its own salt from the username has nothing for a
-   server to hold, and configuring one here would publish a salt clients must
-   ignore. Anything else throws `invalid-service-profile` with a message naming
-   the offending policy.
-2. **Its codec round-trips.** `assertCodecRoundTrip(profile.codec, …)` runs once
-   at startup against a fixed 32-byte key. A codec whose `decodePublicKey` does
-   not invert its `encodePublicKey` would let the service enroll wallets it can
-   never authenticate again, so this fails the deployment rather than the
-   thousandth login.
-3. **In `random-vault` mode, it is not the sign-in profile.** A configuration
-   whose codec is the sign-in codec (`web2ish-sign-in-ed25519-hex-v1`) throws
-   `invalid-service-profile` there. A random-vault key comes from no password
-   derivation, so there would be no application secret, and the application
-   could derive no wallet beside the sign-in key. The deterministic modes serve
-   the sign-in profile.
+| Field | Required value |
+| --- | --- |
+| Profile ID | `web2ish-sign-in-falcon512-external-salt-v1` |
+| Codec ID | `web2ish-sign-in-falcon512-hex-v1` |
+| Curve | `falcon512` |
+| Algorithm | `scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon512-padded-external-32-v1` |
+| Scrypt | N=262144, r=8, p=1, dkLen=32 |
+| Public key | `F_` followed by 1794 lowercase hex characters encoding the 897-byte Falcon-512 key |
+| Account address | SHA-256 of those 897 bytes, encoded as 64 lowercase hex characters |
+| Signature | Padded Falcon-512, 666 bytes encoded as 1332 lowercase hex characters |
 
-Nothing else is required. Any chain that satisfies those conditions can be
-served by this module without a change to it.
-
-The profile the deployment supplies is the single source of the curve, the
-algorithm label, the KDF parameters, and the codec. Migration 1 bakes
-`profile.id`, `profile.algorithm`, `profile.curve`, and every KDF value into the
-CHECK constraint on `<p>_service_profiles`; migration 2 bakes `profile.id` and
-`profile.codec.id` into the binding CHECK on `<p>_account_wallets`. A deployment
-whose configuration has drifted from its database cannot write a row at all.
-
-The bundled profiles, which satisfy the policy:
-
-| `profileId` | codec | curve | algorithm | scrypt | enrolled key |
-| --- | --- | --- | --- | --- | --- |
-| `web2ish-kalvora-ed25519-external-salt-v1` | `kalvora-ed25519-base58-v1` | ed25519 | `scrypt-sha512-slip10-ed25519-external-32-v1` | N=65536, r=8, p=1, dkLen=32 | the Kalvora wallet (`A_…`) |
-| `web2ish-sign-in-ed25519-external-salt-v1` | `web2ish-sign-in-ed25519-hex-v1` | ed25519 | `scrypt-sha512-hkdf-sha256-ed25519-external-32-v1` | N=65536, r=8, p=1, dkLen=32 | a sign-in key (`S_…`), not a wallet |
-| `web2ish-sign-in-ed25519-external-salt-v2` | `web2ish-sign-in-ed25519-hex-v1` | ed25519 | `scrypt-sha512-hkdf-sha256-ed25519-external-32-v2` | N=262144, r=8, p=1, dkLen=32 | a sign-in key (`S_…`), not a wallet, at four times v1's scrypt cost |
-
-A service configured with the sign-in profile refuses a Kalvora key at
-registration (`invalid-public-key`): the codec decodes only `S_` identifiers.
-
-A profile that derives its own salt from the username (the generic
-`derived-from-username` policy) is not serviceable.
+Migration 1 binds the profile, curve, algorithm and KDF to the service salt.
+Migration 2 binds the account's public key to the profile and codec. Migration
+16 enables sign-in and recovery key encodings for a Falcon account namespace.
+The optional chain-wallet associations use migration 15.
 
 ## Registration sequence
 
@@ -247,7 +133,7 @@ The client derives. The server verifies. No step reverses that.
 
 1. **Client** `GET /profile`.
 2. **Client** asserts the response matches the profile object it imported:
-   exact `profileId`, exact `codecId`, exact `algorithm`, exact `applicationId`
+   exact `profileId`, exact `codecId`, exact `curve`, exact `algorithm`, exact `applicationId`
    and `networkId`, exact KDF parameters, and a 64-character `publicSaltHex`.
    Take the salt and nothing else. A client that accepts server-supplied KDF
    parameters has handed the server a downgrade lever, and one that accepts a
@@ -265,8 +151,8 @@ The client derives. The server verifies. No step reverses that.
 7. **Client** derives the wallet inside a dedicated worker from the username,
    the password bytes, and the published salt. The password and the seed never
    leave the worker.
-8. **Client** signs the raw UTF-8 bytes of the challenge message with Ed25519,
-   producing a 64-byte signature, lowercase hex on the wire.
+8. **Client** signs the raw UTF-8 bytes of the challenge message with padded Falcon-512,
+   producing a 666-byte signature, lowercase hex on the wire.
 9. **Client** `POST /accounts` with the username, address, public key,
    `challengeId`, and signature. It then zeroes its password buffer and drops
    the wallet scope.
@@ -356,14 +242,14 @@ Public. No request body.
 ```json
 {
   "serviceProfileId": "example-app-password-wallet-v1",
-  "profileId": "web2ish-kalvora-ed25519-external-salt-v1",
-  "codecId": "kalvora-ed25519-base58-v1",
-  "algorithm": "scrypt-sha512-slip10-ed25519-external-32-v1",
-  "curve": "ed25519",
+  "profileId": "web2ish-sign-in-falcon512-external-salt-v1",
+  "codecId": "web2ish-sign-in-falcon512-hex-v1",
+  "algorithm": "scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon512-padded-external-32-v1",
+  "curve": "falcon512",
   "applicationId": "example-app",
   "networkId": "kalvora-mainnet",
   "publicSaltHex": "3f8a…64 hex characters…c1",
-  "kdf": { "N": 65536, "r": 8, "p": 1, "dkLen": 32 }
+  "kdf": { "N": 262144, "r": 8, "p": 1, "dkLen": 32 }
 }
 ```
 
@@ -371,7 +257,7 @@ Public. No request body.
 confirm it will encode addresses the way the server does before it enrolls one.
 Every other field is read from the immutable `<p>_service_profiles` row;
 `codecId` comes from the configured profile object, and the service cross-checks
-the stored `profileId`, `applicationId`, and `networkId` against its
+the stored profile ID, algorithm, curve, KDF, application ID, and network ID against its
 configuration on every fresh read, raising `invalid-service-profile` on drift.
 
 Errors: `service-profile-missing` (503) when the profile row is absent, which
@@ -392,7 +278,7 @@ Public.
   "id": "3a1f7c2e-9b64-4f0d-8c5a-1e2d3f4a5b6c",
   "purpose": "login",
   "usernameNormalized": "ada@example.org",
-  "message": "web2-ish-self-custody auth challenge v1\nexample-app-password-wallet-v1\n…",
+  "message": "web2-ish-self-custody auth challenge falcon512 v2\nexample-app-password-wallet-v1\n…",
   "expiresAt": "2026-08-07T18:24:05.000Z"
 }
 ```
@@ -409,10 +295,10 @@ Public. Registration. Returns `201`.
   "username": "ada@example.org",
   "displayName": "Ada",
   "email": "ada@example.org",
-  "address": "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
-  "publicKey": "A_GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
+  "address": "47a87e19b240193104afbfbade31719741791098fcec8e7af48baaad963ce2d0",
+  "publicKey": "F_09…1794 lowercase hex characters in total…",
   "challengeId": "3a1f7c2e-9b64-4f0d-8c5a-1e2d3f4a5b6c",
-  "signature": "16e3…128 hex characters…07"
+  "signature": "39…1332 lowercase hex characters in total…"
 }
 ```
 
@@ -436,15 +322,15 @@ confirmed, when the deployment sets `requireVerifiedEmail`.
     "id": "6b0e…",
     "accountId": "8d2c…",
     "serviceProfileId": "example-app-password-wallet-v1",
-    "profileId": "web2ish-kalvora-ed25519-external-salt-v1",
-    "codecId": "kalvora-ed25519-base58-v1",
-    "curve": "ed25519",
+    "profileId": "web2ish-sign-in-falcon512-external-salt-v1",
+    "codecId": "web2ish-sign-in-falcon512-hex-v1",
+    "curve": "falcon512",
     "applicationId": "example-app",
     "networkId": "kalvora-mainnet",
-    "address": "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
-    "addressNormalized": "gmadrppbc7p5arkv8g3djiwp89vz1jlk23v2gbjuaegb",
-    "publicKey": "A_GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
-    "fingerprint": "GMAD RPPB C7P5 ARKV",
+    "address": "47a87e19b240193104afbfbade31719741791098fcec8e7af48baaad963ce2d0",
+    "addressNormalized": "47a87e19b240193104afbfbade31719741791098fcec8e7af48baaad963ce2d0",
+    "publicKey": "F_09…1794 lowercase hex characters in total…",
+    "fingerprint": "47A8 7E19 B240 1931",
     "isPrimary": true,
     "createdAt": "2026-08-07T18:24:07.000Z"
   },
@@ -475,7 +361,7 @@ Public. Login. Returns `200`.
 {
   "username": "ada@example.org",
   "challengeId": "3a1f7c2e-9b64-4f0d-8c5a-1e2d3f4a5b6c",
-  "signature": "16e3…128 hex characters…07"
+  "signature": "39…1332 lowercase hex characters in total…"
 }
 ```
 
@@ -944,10 +830,8 @@ Every change is authorized by signatures over the
 | wallet mode | deterministic modes only | any | deterministic modes only | any | deterministic modes only | any |
 | account status | `active` | `active` | `active` | `active` | `active` | any (operator control) |
 
-A refused opt-in or mode is `invalid-request` before any SQL runs. In
-`random-vault` mode a password change is a vault re-wrap and the vault has its
-own recovery code ([wallet modes](WALLET_MODES.md)). The status is checked when
-the method reads the account and again inside its statement, under the account
+A disabled operation returns `invalid-request` before any SQL runs.
+The service checks status when reading the account and again under the account
 row's lock, so a suspension that commits while a change waits refuses it. A
 suspended account's caller gets `invalid-signature` ("Account is not active."),
 as at login.
@@ -981,15 +865,13 @@ derives from this account's username.
 
 ### Strict verification
 
-Every account-change signature must be 128 lowercase hex characters and pass
-RFC 8032's strict checks (S < L, canonical A and R, A not of small order) and
-noble's `zip215: false` verification. Every submitted public key (`newKey`, a
-recovery key, and at registration the enrolled key) must be a canonical
-encoding of a point that is not of small order, or it is `invalid-public-key`
-before any account lookup, so the answer says nothing about any account. Under
-noble's default rule, which login's `verifyChallengeSignature` keeps, a
-small-order key with R = identity and S = 0 verifies for every message; such a
-key can no longer be registered.
+Account changes sign the UTF-8 bytes of `buildAccountChangeMessage` under
+`web2-ish-self-custody account change v2`. Each signature must be exactly
+1332 lowercase hex characters. The service verifies the padded Falcon-512
+signature against its bound principal and checks the canonical key encoding
+before account lookup. The sign-in principal carries an `F_` identifier.
+The recovery principal carries the raw 1794-character lowercase hex public
+key. The server rejects malformed, truncated and cross-domain proofs.
 
 ### Errors
 
@@ -1000,7 +882,7 @@ key can no longer be registered.
 | `stale-key` | 409 | the enrolled key changed after the change was signed (another change won) |
 | `wallet-conflict` | 409 | the account does not have exactly one enrolled key |
 | `wallet-registered` | 409 | `newKey` is enrolled for another account |
-| `invalid-public-key` | 400 | a non-canonical or small-order key, a malformed recovery key, or a recovery key enrolled before |
+| `invalid-public-key` | 400 | a non-canonical Falcon key, a malformed recovery key, or a recovery key enrolled before |
 | `invalid-request` | 400 | the opt-in or the mode refuses the method, or a malformed input |
 | `invalid-email` | 400 | `changeEmail`: the address is not one `normalizeEmail` accepts |
 | `invalid-address` | 400 | a `newKey` whose address does not match its public key |
@@ -1277,9 +1159,8 @@ Two service opt-ins, both **default `false`**, and two per-account settings
 | methods | `startAccountReset`, `cancelUndeliveredAccountReset`, `completeAccountReset` | `startSignedInReset`, `completeSignedInReset` |
 
 `abortSignedInReset`, `accountResetStatus`, turning a setting off and
-`verifyReauthentication` need no opt-in. The resets and the settings run only
-in the deterministic wallet modes (`invalid-request` in `random-vault` mode,
-before any SQL); reauthentication runs in every mode. Apart from host cleanup
+`verifyReauthentication` need no opt-in. The resets and settings run in both
+deterministic wallet modes. Apart from host cleanup
 of a failed send, every method requires an `active` account, checked again
 under the account row's lock; a suspended
 account's caller gets `invalid-signature`, and `startAccountReset` answers as
@@ -1549,7 +1430,7 @@ The signed message is UTF-8 text: eight fields joined by single `\n` (U+000A).
 There is no trailing newline, no BOM, and no `\r`.
 
 ```
-1  web2-ish-self-custody auth challenge v1     fixed domain string
+1  web2-ish-self-custody auth challenge falcon512 v2     fixed domain string
 2  <serviceProfileId>
 3  <applicationId>
 4  <networkId>
@@ -1580,10 +1461,10 @@ Field values:
 | `nonceHex` | `8f1c2b4d6e0a93571fb2c8d40e5a6719bc3d2e8f04a1b5c69d7e8f0a1b2c3d4e` |
 | `expiresAt` | `2026-08-07T18:24:05.000Z` |
 
-The exact message, 210 UTF-8 bytes:
+The exact message is the following eight lines, ending at the last character of the timestamp.
 
-```
-web2-ish-self-custody auth challenge v1
+```text
+web2-ish-self-custody auth challenge falcon512 v2
 example-app-password-wallet-v1
 example-app
 kalvora-mainnet
@@ -1593,76 +1474,22 @@ ada@example.org
 2026-08-07T18:24:05.000Z
 ```
 
-As a JavaScript string literal:
-
-```
-"web2-ish-self-custody auth challenge v1\nexample-app-password-wallet-v1\nexample-app\nkalvora-mainnet\nlogin\nada@example.org\n8f1c2b4d6e0a93571fb2c8d40e5a6719bc3d2e8f04a1b5c69d7e8f0a1b2c3d4e\n2026-08-07T18:24:05.000Z"
-```
-
-First 48 bytes, hex:
-
-```
-776562322d6973682d73656c662d637573746f64792061757468206368616c6c656e67652076310a6578616d706c652d
-```
-
-`SHA-256` of the full message bytes:
-
-```
-5c7d93e0e4e3889c59af2b8426d858aa37cf17933051c63e602a4750809eaf8d
-```
-
-Signed with the synthetic Ed25519 seed of 32 `0x07` bytes — for reproduction
-only, never a real wallet. The address and identifier rows are the
-`kalvora-ed25519-base58-v1` encoding of that public key; the raw key and the
-signature are codec-independent and are what a deployment on another chain would
-reproduce.
-
-| | |
-| --- | --- |
-| public key (raw hex) | `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c` |
-| address (Kalvora codec) | `GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB` |
-| public key identifier (Kalvora codec) | `A_GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB` |
-| fingerprint | `GMAD RPPB C7P5 ARKV` |
-| signature | `e89133e0ca01513b23bc29f76f2fdd3d53796294666541fa63d50193c1ccda550fcd59bc97e9ec0453e03fb33123dbc4a81d45138a61091c160482bde8482105` |
-
 ### Signature conventions
 
-The client signs the **raw UTF-8 message bytes** with Ed25519 through
-`signExactMessageUnsafe` — RFC 8032 PureEdDSA, no prehash and no context string.
-The result is a 64-byte signature, sent as 128 lowercase hex characters. There is
-no digest step on either side: the server verifies against exactly those message
-bytes.
-
-The server normalizes a submitted signature with `trim().toLowerCase()` and
-rejects anything that is not 128 hex characters. Verification returns `false`
-rather than throwing, so a malformed signature and a wrong signature are
-indistinguishable to the caller.
+The client signs the raw UTF-8 bytes with `signExactMessageUnsafe`.
+Encode the 666-byte padded Falcon-512 signature as 1332 lowercase hex
+characters. Uppercase, whitespace, incorrect lengths and invalid signatures
+fail verification.
 
 ### Address and public key binding
 
-The server recomputes the address from the submitted public key and rejects any
-mismatch, so a caller cannot register a key under an address it does not
-control. `canonicalWalletIdentity(codec, { publicKey, address })` takes the
-deployment's codec as its first argument and applies the same four rules for
-every chain:
-
-1. `codec.decodePublicKey(publicKey)` must succeed — a throw becomes
-   `invalid-public-key` (400).
-2. The decoded key must be exactly 32 bytes.
-3. `codec.encodeAddress(decoded)` must equal the submitted `address` after
-   trimming, or the request is `invalid-address` (400).
-4. The stored `publicKey` is the **re-encoded** `codec.encodePublicKey(decoded)`,
-   not the caller's string, so a non-canonical encoding of a key the caller does
-   control cannot be smuggled in either.
-
-`addressNormalized` is the lowercased address; `codecId` is recorded from the
-codec that produced it.
-
-For the bundled Kalvora codec those rules read as: the public key must be
-`A_<base58>`; the base58 body must decode to exactly 32 bytes; the address is
-the Base58 encoding of those bytes. A deployment on a different chain gets the
-same guarantees with its own encoding, because the rules above never mention
-one.
+`canonicalWalletIdentity(signInFalcon512Codec, { publicKey, address })`
+decodes a canonical `F_` identifier and recomputes the address. The 897-byte
+public key has header 0x09 and 512 coefficients below 12289. The address is
+the lowercase hexadecimal SHA-256 digest of the raw public key. A malformed
+identifier yields `invalid-public-key`. A mismatch against the trimmed
+submitted address yields `invalid-address`. The server records the canonical
+public key, address and codec ID.
 
 The `fingerprint` is a display aid: alphanumerics of the address, uppercased,
 first 16 characters, in groups of four. It is not a security control and must
@@ -1786,7 +1613,7 @@ Invariants: the `<p>_account_wallets_binding` CHECK pins `profile_id`,
 at migration time, so a wallet from a different derivation namespace *or a
 different address encoding* cannot be stored here at all;
 `char_length(address) BETWEEN 8 AND 128`; `address_normalized = lower(address)`;
-`char_length(public_key) BETWEEN 8 AND 160`; `UNIQUE (service_profile_id,
+`octet_length(public_key) = 1796` with an `F_09` prefix and lowercase hex body; `UNIQUE (service_profile_id,
 address_normalized)` means one address enrolls once per service; a partial
 unique index on `(account_id) WHERE is_primary` allows exactly one primary
 wallet per account without needing a trigger.
@@ -1884,7 +1711,7 @@ locks the account before it reads the account's sessions.
 ### `<p>_account_recovery_keys` (migration 7)
 
 `id uuid` (PK), `account_id` (FK, cascade), `service_profile_id` (FK),
-`public_key` (64 lowercase hex), `status` (`active`, `used` or `removed`),
+`public_key` (1794 lowercase hex characters starting with `09`), `status` (`active`, `used` or `removed`),
 `created_at`, `used_at`, `removed_at`. CHECKs tie `used_at` to `used` and
 `removed_at` to `removed`. `UNIQUE (service_profile_id, public_key)` keeps every
 key the service has seen, so none is enrolled twice, and the partial unique
@@ -1981,7 +1808,7 @@ The config surface is:
 ```ts
 type IdentityServiceConfig = {
   serviceProfileId: string;
-  profile: DerivationProfile;   // the object, imported from a chain package
+  profile: DerivationProfile;   // pass signInFalcon512ExternalSalt
   applicationId: string;
   networkId: string;
   tablePrefix?: string;
@@ -1992,7 +1819,7 @@ type IdentityServiceConfig = {
   emailVerificationCodeFormat?: "symbols8" | "digits6";
   requireVerifiedEmail?: boolean;
   storeSessionClientHashes?: boolean;
-  walletMode?: "service-deterministic" | "per-account-deterministic" | "random-vault";
+  walletMode?: "service-deterministic" | "per-account-deterministic";
   falconWallets?: { deploymentId: string; storeVault?: boolean; allowWrites?: boolean };
   accountSecurity?: {
     signInKeyRotation?: boolean;
@@ -2053,7 +1880,7 @@ which throws `invalid-service-profile` rather than silently clamping:
 ```ts
 // app/api/identity/[...path]/route.ts
 import { neon } from "@neondatabase/serverless";
-import { kalvoraEd25519ExternalSalt } from "web2-ish-self-custody/chains/kalvora";
+import { signInFalcon512ExternalSalt } from "web2-ish-self-custody";
 import {
   createIdentityRouter,
   createNeonIdentityService,
@@ -2064,7 +1891,7 @@ const service = createNeonIdentityService({
   connectionString: process.env.DATABASE_URL!,
   config: {
     serviceProfileId: "example-app-password-wallet-v1",
-    profile: kalvoraEd25519ExternalSalt,
+    profile: signInFalcon512ExternalSalt,
     applicationId: "example-app",
     networkId: "kalvora-mainnet",
   },
@@ -2124,7 +1951,7 @@ interactive transactions. Consequences an operator must respect:
 ```ts
 import { createServer } from "node:http";
 import { Pool } from "pg";
-import { kalvoraEd25519ExternalSalt } from "web2-ish-self-custody/chains/kalvora";
+import { signInFalcon512ExternalSalt } from "web2-ish-self-custody";
 import {
   createIdentityRouter,
   createPgIdentityService,
@@ -2135,7 +1962,7 @@ const service = createPgIdentityService({
   pool: new Pool({ connectionString: process.env.DATABASE_URL, max: 10 }),
   config: {
     serviceProfileId: "example-app-password-wallet-v1",
-    profile: kalvoraEd25519ExternalSalt,
+    profile: signInFalcon512ExternalSalt,
     applicationId: "example-app",
     networkId: "kalvora-mainnet",
   },
@@ -2356,10 +2183,8 @@ limitation, not an oversight.
 ### What an operator with database access can and cannot do
 
 **Can:** read every username, display name, email, verification state, enrolled
-address, public key and fingerprint (a wallet's only under a chain wallet
-profile), and the public salt (per account in `per-account-deterministic`
-mode); in `random-vault` mode, every account's encrypted vault and its
-revisions; read hashed session
+account address, public key and fingerprint, the shared or per-account public salt,
+registered chain-wallet descriptors and any stored envelopes. Operators can read hashed session
 tokens, hashed IPs and hashed user agents on session rows (where
 `storeSessionClientHashes` is on), rate-limit buckets derived from the
 caller-supplied IP hash (kept until `pruneExpired` removes them, 24 hours after
@@ -2382,18 +2207,10 @@ from its own row; alert on a change of `email_reset_enabled` or
 any INSERT into `<p>_account_resets` of kind `email` without an
 `account.email-reset.start` row.
 
-**Cannot:** recover, derive, reconstruct, decrypt, or sign with any user's
-enrolled key or wallet without that user's password or, in `random-vault` mode,
-recovery code. No material capable of producing one without them is present, and
-no amount of database access creates it. A Falcon enrollment links its public
-address to the account. They also cannot mint a usable session token from the
-stored hashes, read a plaintext email verification code, or, from a read alone,
-recover a live account reset code: it is 80 bits, and only its SHA-256 is
-stored, which cannot be searched within the code's 15 minutes.
+Reading database rows does not directly reveal private keys or reusable session
+tokens. Enrolling a chain wallet links its public address to the account. A
+database copy also exposes the digests of live 80-bit account reset codes,
+whose 15-minute expiry bounds their use.
 
-Their remaining path to a specific wallet is an offline guessing attack. In the
-deterministic modes it is the one every holder of a public address already has;
-under the sign-in profile the oracle is the enrolled sign-in public key. In
-`random-vault` mode the oracle is the stored vault, which is not public
-otherwise. It is bounded by password entropy and
-scrypt cost — the two things a server can neither improve nor weaken.
+An attacker can test password guesses offline against an account's sign-in
+public key. Each guess pays the pinned scrypt cost.

@@ -1,12 +1,13 @@
-import { ed25519 } from "@noble/curves/ed25519.js";
 import { scryptAsync } from "@noble/hashes/scrypt.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import type { IdentityCodec } from "./codec.js";
 import { deriveWalletSeedUnsafe } from "./derive.js";
 import { fingerprint } from "./encoding.js";
 import { DerivationError } from "./errors.js";
+import { signInFalcon512Codec } from "./falconAccount.js";
 import { assertWalletPassword, normalizeUsername } from "./normalization.js";
 import type { DerivationProfile } from "./profile.js";
+import { accountKeypairFromSeed, signAccountMessage } from "./seed.js";
 import type {
   DerivationContext,
   DerivationCredentials,
@@ -477,7 +478,7 @@ async function sealVaultV2(params: {
   }
 }
 
-function scopedWallet(seed: Uint8Array, identity: DerivedIdentity): {
+function scopedWallet(secretKey: Uint8Array, identity: DerivedIdentity): {
   wallet: DerivedWallet;
   close: () => void;
 } {
@@ -494,7 +495,7 @@ function scopedWallet(seed: Uint8Array, identity: DerivedIdentity): {
       if (!(message instanceof Uint8Array) || message.byteLength === 0) {
         throw new DerivationError("Message must contain at least one byte.", "invalid-message");
       }
-      return ed25519.sign(message, seed);
+      return signAccountMessage(identity.curve, message, secretKey);
     },
   });
   return {
@@ -531,8 +532,10 @@ function newVaultIdentity(options: Omit<CreateWalletVaultOptions, "recoveryCode"
   const networkId = options.context.networkId.trim().toLowerCase();
 
   const seed = Uint8Array.from(options.seed);
+  let secretKey: Uint8Array | undefined;
   try {
-    const publicKeyBytes = ed25519.getPublicKey(seed);
+    const pair = accountKeypairFromSeed(seed, options.profile.curve);
+    secretKey = pair.secretKey;
     return {
       seed,
       identity: {
@@ -541,13 +544,15 @@ function newVaultIdentity(options: Omit<CreateWalletVaultOptions, "recoveryCode"
         applicationId,
         networkId,
         normalizedUsername,
-        address: options.profile.codec.encodeAddress(publicKeyBytes),
-        publicKey: options.profile.codec.encodePublicKey(publicKeyBytes),
+        address: options.profile.codec.encodeAddress(pair.publicKey),
+        publicKey: options.profile.codec.encodePublicKey(pair.publicKey),
       },
     };
   } catch (error) {
     seed.fill(0);
     throw error;
+  } finally {
+    secretKey?.fill(0);
   }
 }
 
@@ -672,8 +677,12 @@ async function withVaultSeed<T>(
   const parsed = parseWalletVault(vault);
   let dataKey: Uint8Array | undefined;
   let seed: Uint8Array | undefined;
+  let secretKey: Uint8Array | undefined;
   try {
     dataKey = await openDataKey(parsed, unlock);
+    if (codec.id !== parsed.codecId) {
+      throw new DerivationError("The vault requires its enrolled identity codec.", "vault-identity-mismatch");
+    }
     seed = await open(dataKey, parsed.seed, additionalData(parsed), "The vault is unreadable.");
     if (seed.byteLength !== SEED_BYTES) {
       throw new DerivationError("The vault does not contain a 32-byte seed.", "invalid-seed");
@@ -681,8 +690,12 @@ async function withVaultSeed<T>(
 
     // The AAD already binds the address, but recomputing it proves the sealed
     // seed is the one this envelope names rather than trusting the label.
-    const publicKeyBytes = ed25519.getPublicKey(seed);
-    if (codec.encodeAddress(publicKeyBytes) !== parsed.address) {
+    const curve = codec.id === signInFalcon512Codec.id ? "falcon512" : "ed25519";
+    const pair = accountKeypairFromSeed(seed, curve);
+    secretKey = pair.secretKey;
+    const publicKeyBytes = pair.publicKey;
+    if (codec.encodeAddress(publicKeyBytes) !== parsed.address ||
+        codec.encodePublicKey(publicKeyBytes) !== parsed.publicKey) {
       throw new DerivationError(
         "The vault seed does not produce the address the vault claims.",
         "vault-identity-mismatch",
@@ -692,7 +705,7 @@ async function withVaultSeed<T>(
     const identity: DerivedIdentity = Object.freeze({
       profileId: parsed.profileId,
       codecId: parsed.codecId,
-      curve: "ed25519" as const,
+      curve,
       normalizedUsername: parsed.normalizedUsername,
       address: parsed.address,
       publicKey: parsed.publicKey,
@@ -700,7 +713,7 @@ async function withVaultSeed<T>(
       fingerprint: fingerprint(parsed.address),
     });
 
-    const scope = scopedWallet(seed, identity);
+    const scope = scopedWallet(secretKey, identity);
     try {
       const result = useWallet(scope.wallet);
       if (
@@ -721,6 +734,7 @@ async function withVaultSeed<T>(
   } finally {
     dataKey?.fill(0);
     seed?.fill(0);
+    secretKey?.fill(0);
   }
 }
 
@@ -918,8 +932,8 @@ function requireBox(value: unknown, field: string): SealedBox {
   });
 }
 
-function requireText(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 256) {
+function requireText(value: unknown, field: string, maxLength = 256): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > maxLength) {
     throw new DerivationError(`Vault field "${field}" is malformed.`, "invalid-vault");
   }
   return value;
@@ -963,7 +977,7 @@ function parseSharedMembers(
     networkId: requireText(vault["networkId"], "networkId"),
     normalizedUsername: requireText(vault["normalizedUsername"], "normalizedUsername"),
     address: requireText(vault["address"], "address"),
-    publicKey: requireText(vault["publicKey"], "publicKey"),
+    publicKey: requireText(vault["publicKey"], "publicKey", vault["codecId"] === signInFalcon512Codec.id ? 1796 : 256),
     seed: requireBox(vault["seed"], "seed"),
     password: Object.freeze({
       kdf: Object.freeze({

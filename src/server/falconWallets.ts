@@ -2,7 +2,7 @@ import { hexToBytes } from "@noble/hashes/utils.js";
 import bs58 from "bs58";
 import { parseFalconDescriptor, parseFalconVault, sameFalconDescriptor, type FalconDescriptor, type FalconVault } from "../chains/kalvoraFalconFormat.js";
 import { falconEnrollmentMessage, falconVaultDigest, type FalconEnrollmentChallenge } from "../falconEnrollment.js";
-import { verifyAccountChangeSignature } from "./accountChangeSignature.js";
+import { verifyAccountSignature } from "./accountChangeSignature.js";
 import { IdentityError } from "./errors.js";
 import { assertUuid, requestNow } from "./records.js";
 import { integerColumn, requireSingleRow, type SqlDriver } from "./sql.js";
@@ -86,7 +86,8 @@ export function falconWalletOperations(
 
       const message = falconEnrollmentMessage(challenge);
       const primary = identity.wallets.find((wallet) => wallet.isPrimary);
-      if (!primary || !verifyAccountChangeSignature(input.accountSignature, message, config.profile.codec.decodePublicKey(primary.publicKey))) {
+      if (!primary || primary.curve !== config.profile.curve ||
+          !verifyAccountSignature(config.profile.curve, config.profile.codec.decodePublicKey(primary.publicKey), message, input.accountSignature)) {
         throw new IdentityError("The account enrollment signature is invalid.", "invalid-signature");
       }
       // The optional chain peer loads only for an authorized Falcon write.

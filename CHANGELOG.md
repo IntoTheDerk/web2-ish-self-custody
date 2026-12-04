@@ -5,6 +5,18 @@ published to npm, and consumers pin a reviewed commit SHA (see the
 [README](README.md#install)). Entries are drawn from the annotated tag messages
 and the commit history.
 
+## v0.19.0-alpha.0 (unreleased)
+
+**Breaking change.** The client and identity service use padded Falcon-512 for account registration,
+login, rotation, recovery and reset. The new sign-in profile derives a scoped account key and
+independent application secrets. A user can back up a separate randomly generated recovery seed.
+Kalvora HD v2 wallets retain their existing descriptors and transaction formats.
+
+The published entry points reject Ed25519. The historical Kalvora adapter and its 0.0.1-series
+peers have retired. Keep legacy applications on v0.18. Create a fresh service profile ID and
+table prefix for Falcon, run migrations, and enroll the new account and recovery public keys.
+An existing on-chain wallet still needs its original recovery material.
+
 ## v0.18.0-alpha.0 — 2026-12-03 (alpha pre-release)
 
 Registered Kalvora wallets use the optional `kalvora.js@0.0.2-alpha.1` peer.
