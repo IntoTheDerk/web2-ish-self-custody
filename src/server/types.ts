@@ -44,11 +44,8 @@ export type IdentityServiceConfig = Readonly<{
   falconWallets?: FalconWalletOptions;
   serviceProfileId: string;
   /**
-   * The profile of the key that signs in, which carries its KDF parameters,
-   * transcript domains, and identity codec: a chain's wallet profile, or the
-   * chain-neutral sign-in profile, whose enrolled key is not a wallet. Must use
-   * the `external-32` salt policy — a service that does not own a salt has
-   * nothing to publish.
+   * The shipped Falcon account profile pins the KDF, transcript domains,
+   * external 32-byte salt policy and public key codec.
    */
   profile: DerivationProfile;
   applicationId: string;
@@ -68,8 +65,8 @@ export type IdentityServiceConfig = Readonly<{
   /** Requires a verified email before `POST /accounts` succeeds. */
   requireVerifiedEmail?: boolean;
   /**
-   * Choose explicitly for new deployments. Omitted preserves existing wallets.
-   * `random-vault` needs a chain wallet profile and refuses the sign-in profile.
+   * Choose a shared service salt or a per-account salt for deterministic
+   * sign-in. The default is service-deterministic.
    */
   walletMode?: ServiceWalletMode;
   /**

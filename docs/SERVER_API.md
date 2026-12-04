@@ -159,9 +159,9 @@ The client derives. The server verifies. No step reverses that.
 10. **Server** recomputes the address from the submitted public key and rejects
     any mismatch, so a caller cannot enroll a key under an address it does not
     control.
-11. **Server** verifies the signature against that public key and, in one
-    statement, consumes the challenge, inserts the account, inserts the primary
-    wallet, and issues a session. A consumed challenge cannot be reused.
+11. **Server** consumes the challenge and verifies the signature against that
+    public key. After verification, one statement creates the account, its
+    primary sign-in key and the session. Each challenge can be consumed once.
 12. **Server** returns `201` with the account, the wallet, and the session. The
     session token is set as an `HttpOnly` cookie, or returned in the body when
     the router runs in bearer-only mode — never both. Only its SHA-256 hash is
@@ -241,7 +241,7 @@ Public. No request body.
 
 ```json
 {
-  "serviceProfileId": "example-app-password-wallet-v1",
+  "serviceProfileId": "example-app-falcon-account-v1",
   "profileId": "web2ish-sign-in-falcon512-external-salt-v1",
   "codecId": "web2ish-sign-in-falcon512-hex-v1",
   "algorithm": "scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon512-padded-external-32-v1",
@@ -278,7 +278,7 @@ Public.
   "id": "3a1f7c2e-9b64-4f0d-8c5a-1e2d3f4a5b6c",
   "purpose": "login",
   "usernameNormalized": "ada@example.org",
-  "message": "web2-ish-self-custody auth challenge falcon512 v2\nexample-app-password-wallet-v1\n…",
+  "message": "web2-ish-self-custody auth challenge falcon512 v2\nexample-app-falcon-account-v1\n…",
   "expiresAt": "2026-08-07T18:24:05.000Z"
 }
 ```
@@ -309,7 +309,7 @@ confirmed, when the deployment sets `requireVerifiedEmail`.
 {
   "account": {
     "id": "8d2c…",
-    "serviceProfileId": "example-app-password-wallet-v1",
+    "serviceProfileId": "example-app-falcon-account-v1",
     "usernameNormalized": "ada@example.org",
     "displayName": "Ada",
     "email": "ada@example.org",
@@ -321,7 +321,7 @@ confirmed, when the deployment sets `requireVerifiedEmail`.
   "wallet": {
     "id": "6b0e…",
     "accountId": "8d2c…",
-    "serviceProfileId": "example-app-password-wallet-v1",
+    "serviceProfileId": "example-app-falcon-account-v1",
     "profileId": "web2ish-sign-in-falcon512-external-salt-v1",
     "codecId": "web2ish-sign-in-falcon512-hex-v1",
     "curve": "falcon512",
@@ -1453,7 +1453,7 @@ Field values:
 
 | field | value |
 | --- | --- |
-| `serviceProfileId` | `example-app-password-wallet-v1` |
+| `serviceProfileId` | `example-app-falcon-account-v1` |
 | `applicationId` | `example-app` |
 | `networkId` | `kalvora-mainnet` |
 | `purpose` | `login` |
@@ -1465,7 +1465,7 @@ The exact message is the following eight lines, ending at the last character of 
 
 ```text
 web2-ish-self-custody auth challenge falcon512 v2
-example-app-password-wallet-v1
+example-app-falcon-account-v1
 example-app
 kalvora-mainnet
 login
@@ -1890,7 +1890,8 @@ const service = createNeonIdentityService({
   neon,
   connectionString: process.env.DATABASE_URL!,
   config: {
-    serviceProfileId: "example-app-password-wallet-v1",
+    serviceProfileId: "example-app-falcon-account-v1",
+    tablePrefix: "example_falcon_accounts",
     profile: signInFalcon512ExternalSalt,
     applicationId: "example-app",
     networkId: "kalvora-mainnet",
@@ -1961,7 +1962,8 @@ import {
 const service = createPgIdentityService({
   pool: new Pool({ connectionString: process.env.DATABASE_URL, max: 10 }),
   config: {
-    serviceProfileId: "example-app-password-wallet-v1",
+    serviceProfileId: "example-app-falcon-account-v1",
+    tablePrefix: "example_falcon_accounts",
     profile: signInFalcon512ExternalSalt,
     applicationId: "example-app",
     networkId: "kalvora-mainnet",

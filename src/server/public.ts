@@ -8,6 +8,7 @@ import { IdentityError } from "./errors.js";
 export type * from "./index.js";
 export {
   createPgIdentityService, createNeonIdentityService, nodeRequestListener,
+  FALCON_CHALLENGE_DOMAIN,
   createOprfServer, OPRF_KEY_INFO, OPRF_MASTER_KEY_BYTES, OPRF_USER_KEY_DOMAIN,
   identityServiceDefaults, challengePurposes, pgDriver, neonDriver, jsonResponse,
   IdentityError, enumerationSensitiveCodes, identityErrorStatus,
