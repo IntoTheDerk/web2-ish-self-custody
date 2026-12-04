@@ -310,7 +310,7 @@ export function createIdentityService(
       throw error;
     });
   }
-  const sql: SqlDriver = resolved.profile.curve === "falcon512" ? {
+  const sql: SqlDriver = resolved.profile.curve === "falcon1024" ? {
     kind: database.kind,
     async query<T extends SqlRow>(text: string, params?: readonly SqlParameter[]): Promise<T[]> {
       await loadProfile();

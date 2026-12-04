@@ -490,7 +490,7 @@ export type EmailChangeInput = Readonly<{
 /** `enrollRecoveryKey`: action `recovery-key-enrollment`, subject `recovery-key:<hex>`. */
 export type RecoveryKeyEnrollmentInput = Readonly<{
   challengeId: string;
-  /** The raw Falcon-512 recovery public key, 1794 lowercase hex characters. */
+  /** The raw Falcon-1024 recovery public key, 3586 lowercase hex characters. */
   recoveryPublicKey: string;
   authorizerSignature: string;
   /** By the recovery key: proof of possession. */
@@ -528,7 +528,7 @@ export type RecoveryCompletionInput = Readonly<{
 
 /** One recovery key of an account. Only its public half is ever stored. */
 export type IdentityRecoveryKey = Readonly<{
-  /** The raw Falcon-512 public key, 1794 lowercase hex characters. */
+  /** The raw Falcon-1024 public key, 3586 lowercase hex characters. */
   publicKey: string;
   status: "active" | "used" | "removed";
   createdAt: Date;

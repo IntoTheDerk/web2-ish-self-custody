@@ -332,7 +332,7 @@ export function accountChangeToolkit(deps: AccountChangeDependencies) {
   const serviceProfileId = config.serviceProfileId;
   const codec = config.profile.codec;
   const curve = config.profile.curve;
-  const recoveryKeyHexPattern = curve === "falcon512" ? /^[0-9a-f]{1794}$/u : /^[0-9a-f]{64}$/u;
+  const recoveryKeyHexPattern = curve === "falcon1024" ? /^[0-9a-f]{3586}$/u : /^[0-9a-f]{64}$/u;
   const verifyProof = (signature: string, message: string, key: Uint8Array): boolean =>
     verifyAccountSignature(curve, key, message, signature);
 
@@ -1014,6 +1014,7 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
                   SELECT k.id, k.account_id, ${bare("k", RECOVERY_KEY_COLUMNS)}
                     FROM ${p}_account_recovery_keys k
                    WHERE k.service_profile_id = $3::text AND k.public_key = $5::text
+                     AND sha256(decode(k.public_key, 'hex')) = sha256(decode($5::text, 'hex'))
                 ),
                 retired AS (
                   UPDATE ${p}_account_recovery_keys k

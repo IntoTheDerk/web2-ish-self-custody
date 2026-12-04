@@ -1,14 +1,15 @@
 import "../support/withHistoricalAccountKeys.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import bs58 from "bs58";
-import { decodeWalletAddress, deriveFalconAddress, verifyFalconSignature } from "kalvora.js/wallet";
+import { decodeWalletAddress, deriveFalconAddress, FalconKey, verifyFalconSignature } from "kalvora.js/wallet";
 import { describe, expect, it, vi } from "vitest";
 import { signInEd25519ExternalSalt, withDerivedWallet } from "../../src/index.js";
 import { executeFalconOperation as execute } from "../../src/chains/kalvoraFalconCustody.js";
 import {
-  FALCON_APPLICATION_SECRET_LABEL, falconEnrollmentMessage, falconVaultDigest, parseFalconVault, runFalconOperation,
+  FALCON_APPLICATION_SECRET_LABEL, falconEnrollmentMessage, falconVaultDigest, parseFalconDescriptor, parseFalconVault, runFalconOperation,
 } from "../../src/chains/kalvoraFalcon.js";
 import vector from "../../vectors/kalvora-falcon-v1.json" with { type: "json" };
+import currentVector from "../../vectors/kalvora-falcon1024-hd-v2.json" with { type: "json" };
 
 const accountId = "00000000-0000-4000-8000-000000000001";
 const deploymentId = "ab".repeat(32);
@@ -29,7 +30,8 @@ describe("Web2ish Falcon HD v2 custody", () => {
       name: "HKDF", hash: "SHA-512", info: new TextEncoder().encode(v.info), salt: hexToBytes(v.hkdfSaltHex) as BufferSource,
     }, key, 512)))).toBe(v.rootHex);
     expect(await execute({ operation: "derive", applicationSecret: secret })).toMatchObject({
-      scheme: v.scheme, variant: v.variant, walletHash: v.walletHash, accountIndex: v.accountIndex, address: v.address,
+      scheme: currentVector.scheme, variant: currentVector.variant, walletHash: currentVector.walletHash,
+      accountIndex: currentVector.deterministic.accountIndex, address: currentVector.deterministic.address,
     });
     expect(secret.every((b) => b === 0)).toBe(true);
     await expect(execute({ operation: "derive", applicationSecret: secret })).rejects.toThrow("active");
@@ -46,9 +48,10 @@ describe("Web2ish Falcon HD v2 custody", () => {
       return getRandomValues(bytes);
     });
     const { vault, recoveryCodes } = await execute({ operation: "create-vault", accountId, password: password(),
-      options: { variant: 2, accountIndex: 1 }, recoveryCodeCount: 2 }).finally(() => rng.mockRestore());
+      options: { accountIndex: 1 }, recoveryCodeCount: 2 }).finally(() => rng.mockRestore());
     const expected = vault.descriptor;
     expect(expected.address).toBe(v.address);
+    expect(expected).toMatchObject(currentVector.randomRoot);
     const access = { accountId, vault: parseFalconVault(JSON.parse(JSON.stringify(vault))), unlock: { recoveryCode: recoveryCodes[0]! } };
     expect(await execute({ operation: "recover", wallet: access, expected })).toEqual(expected);
     const newPassword = () => new TextEncoder().encode("a different fixture password");
@@ -69,7 +72,7 @@ describe("Web2ish Falcon HD v2 custody", () => {
     await expect(execute({ operation: "recover", wallet: { ...wallet, unlock: { password: password() } }, expected })).rejects.toThrow();
     await expect(execute({ operation: "recover", wallet: { ...wallet, accountId: crypto.randomUUID() }, expected })).rejects.toThrow();
     await expect(execute({ operation: "recover", wallet: { ...wallet, vault: { ...rewrapped, source: "application-secret-v1" } }, expected })).rejects.toThrow();
-    for (const changed of [{ accountIndex: 2 }, { variant: 1 as const }, { walletHash: 7 as const }]) {
+    for (const changed of [{ accountIndex: 2 }, { walletHash: 7 as const }]) {
       await expect(execute({ operation: "recover", wallet, expected: { ...expected, ...changed } })).rejects.toThrow();
     }
     for (const n of [95, 97, 159, 161]) {
@@ -84,13 +87,13 @@ describe("Web2ish Falcon HD v2 custody", () => {
     const { vault, recoveryCodes } = await execute({ operation: "create-vault", applicationSecret: applicationSecret(),
       accountId, password: password(), recoveryCodeCount: 1 });
     const expected = vault.descriptor;
-    expect(expected.address).toBe(vector.deterministic.address);
+    expect(expected.address).toBe(currentVector.deterministic.address);
     const wallet = { accountId, vault, unlock: { recoveryCode: recoveryCodes[0]! } };
     const challenge = { accountId, deploymentId, descriptor: expected, expectedRevision: 0, serviceProfileId: "fixture",
       expiresAt: new Date(Date.now() + 120_000).toISOString(), challengeId: crypto.randomUUID(), vaultDigest: falconVaultDigest(vault) };
     const op = { operation: "sign-enrollment" as const, wallet, expected, accountId, deploymentId, enrollmentVault: vault, challenge };
     const signature = await execute(op);
-    expect(signature.length).toBe(666);
+    expect(signature.length).toBe(1280);
     expect(verifyFalconSignature(bs58.decode(expected.publicKey), falconEnrollmentMessage(challenge), signature)).toBe(true);
     for (const changed of [{ accountId: crypto.randomUUID() }, { deploymentId: "cc".repeat(32) }, { enrollmentVault: null },
       { challenge: { ...challenge, expiresAt: "2025-01-01T00:00:00.000Z" } }]) {
@@ -103,12 +106,26 @@ describe("Web2ish Falcon HD v2 custody", () => {
     await expect(execute({ ...invalidReplacement, wallet: { ...wallet, vault: corrupted } })).rejects.toThrow("unlock");
     await expect(execute({ ...op, wallet: { applicationSecret: applicationSecret() } })).rejects.toThrow("Open the proposed");
     const publicOnly = { ...op, enrollmentVault: null, challenge: { ...challenge, vaultDigest: null } };
-    expect(await execute({ ...publicOnly, wallet: { applicationSecret: applicationSecret() } })).toHaveLength(666);
+    expect(await execute({ ...publicOnly, wallet: { applicationSecret: applicationSecret() } })).toHaveLength(1280);
   }, 30_000);
 
-  it.each([1, 2] as const)("preserves all 11 canonical address hashes for Falcon variant %s", async (variant) => {
+  it("refuses legacy 512 generation, descriptors and mislabeled vaults", async () => {
+    const legacy = FalconKey.fromSeed(new Uint8Array(64), { variant: 1 });
+    const descriptor = { scheme: "Kalvora Falcon HD v2", variant: 1, accountIndex: 0, walletHash: 1,
+      publicKey: legacy.publicKey, address: legacy.address };
+    expect(() => parseFalconDescriptor(descriptor)).toThrow();
+    expect(() => parseFalconDescriptor({ ...descriptor, variant: 2 })).toThrow();
+    const { vault } = await execute({ operation: "create-vault", accountId, password: password(), recoveryCodeCount: 1 });
+    expect(() => parseFalconVault({ ...vault, descriptor })).toThrow();
+    await expect(execute({ operation: "derive", applicationSecret: applicationSecret(), options: {
+      // @ts-expect-error Old JavaScript callers can still request variant 1.
+      variant: 1,
+    } })).rejects.toThrow(/1024/);
+  }, 30_000);
+
+  it("preserves all 11 canonical address hashes for Falcon-1024", async () => {
     for (const walletHash of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const) {
-      const descriptor = await execute({ operation: "derive", applicationSecret: applicationSecret(), options: { variant, walletHash } });
+      const descriptor = await execute({ operation: "derive", applicationSecret: applicationSecret(), options: { walletHash } });
       const bytes = deriveFalconAddress(bs58.decode(descriptor.publicKey), walletHash);
       expect(decodeWalletAddress(descriptor.address)).toEqual(bytes);
       if (walletHash === 6) {

@@ -1,21 +1,21 @@
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256, sha384 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes, hexToBytes } from "@noble/hashes/utils.js";
-import { falcon512padded } from "@noble/post-quantum/falcon.js";
+import { falcon1024padded } from "@noble/post-quantum/falcon.js";
 import { defineIdentityCodec } from "./codec.js";
 import { utf8 } from "./encoding.js";
 import { DerivationError } from "./errors.js";
 import { defineDerivationProfile } from "./profile.js";
 
-const PUBLIC_KEY_BYTES = 897;
-const PUBLIC_KEY_ID = /^F_[0-9a-f]{1794}$/u;
-const SIGN_IN_ROOT = "web2-ish-self-custody Falcon-512 sign-in root v1";
-const SIGN_IN_KEYGEN = "web2-ish-self-custody Falcon-512 sign-in keygen v1";
-const RECOVERY_KEYGEN = "web2-ish-self-custody Falcon-512 recovery keygen v1";
+const PUBLIC_KEY_BYTES = 1793;
+const PUBLIC_KEY_ID = /^F_[0-9a-f]{3586}$/u;
+const SIGN_IN_ROOT = "web2-ish-self-custody Falcon-1024 sign-in root v1";
+const SIGN_IN_KEYGEN = "web2-ish-self-custody Falcon-1024 sign-in keygen v1";
+const RECOVERY_KEYGEN = "web2-ish-self-custody Falcon-1024 recovery keygen v1";
 
-/** Round-3 Falcon-512 tag and 512 big-endian 14-bit coefficients modulo 12289. */
-export function isCanonicalFalcon512PublicKey(bytes: Uint8Array): boolean {
-  if (!(bytes instanceof Uint8Array) || bytes.length !== PUBLIC_KEY_BYTES || bytes[0] !== 9) return false;
+/** Round-3 Falcon-1024 tag and 1024 big-endian 14-bit coefficients modulo 12289. */
+export function isCanonicalFalcon1024PublicKey(bytes: Uint8Array): boolean {
+  if (!(bytes instanceof Uint8Array) || bytes.length !== PUBLIC_KEY_BYTES || bytes[0] !== 10) return false;
   let buffer = 0;
   let bits = 0;
   for (let i = 1; i < bytes.length; i++) {
@@ -30,19 +30,19 @@ export function isCanonicalFalcon512PublicKey(bytes: Uint8Array): boolean {
 }
 
 function canonicalPublicKey(bytes: Uint8Array): Uint8Array {
-  if (!isCanonicalFalcon512PublicKey(bytes)) {
-    throw new DerivationError("Invalid Falcon-512 public key.", "invalid-public-key");
+  if (!isCanonicalFalcon1024PublicKey(bytes)) {
+    throw new DerivationError("Invalid Falcon-1024 public key.", "invalid-public-key");
   }
   return bytes;
 }
 
-export const signInFalcon512Codec = defineIdentityCodec({
-  id: "web2ish-sign-in-falcon512-hex-v1",
+export const signInFalcon1024Codec = defineIdentityCodec({
+  id: "web2ish-sign-in-falcon1024-hex-v1",
   encodeAddress: (bytes) => bytesToHex(sha256(canonicalPublicKey(bytes))),
   encodePublicKey: (bytes) => "F_" + bytesToHex(canonicalPublicKey(bytes)),
   decodePublicKey(identifier) {
-    if (typeof identifier !== "string" || identifier.length !== 1796 || !PUBLIC_KEY_ID.test(identifier)) {
-      throw new DerivationError("Invalid Falcon-512 sign-in public key identifier.", "invalid-public-key");
+    if (typeof identifier !== "string" || identifier.length !== 3588 || !PUBLIC_KEY_ID.test(identifier)) {
+      throw new DerivationError("Invalid Falcon-1024 sign-in public key identifier.", "invalid-public-key");
     }
     return canonicalPublicKey(hexToBytes(identifier.slice(2)));
   },
@@ -62,28 +62,28 @@ function expandSeed(hash: typeof sha256 | typeof sha384, seed: Uint8Array, domai
   }
 }
 
-export const signInFalcon512ExternalSalt = defineDerivationProfile({
-  id: "web2ish-sign-in-falcon512-external-salt-v1",
-  curve: "falcon512",
-  algorithm: "scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon512-padded-external-32-v1",
+export const signInFalcon1024ExternalSalt = defineDerivationProfile({
+  id: "web2ish-sign-in-falcon1024-external-salt-v1",
+  curve: "falcon1024",
+  algorithm: "scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon1024-padded-external-32-v1",
   saltPolicy: "external-32",
   kdf: { N: 262_144, r: 8, p: 1, dkLen: 32 },
   domains: {
-    passwordHash: "web2-ish-self-custody Falcon-512 sign-in password hash v1\n",
-    entropy: "web2-ish-self-custody Falcon-512 sign-in external salt entropy v1",
+    passwordHash: "web2-ish-self-custody Falcon-1024 sign-in password hash v1\n",
+    entropy: "web2-ish-self-custody Falcon-1024 sign-in external salt entropy v1",
   },
   keyDerivation: {
-    id: "hkdf-sha256-falcon512-sign-in-root-v1",
+    id: "hkdf-sha256-falcon1024-sign-in-root-v1",
     deriveKey: (masterSeed) => expandSeed(sha256, masterSeed, SIGN_IN_ROOT),
   },
-  codec: signInFalcon512Codec,
+  codec: signInFalcon1024Codec,
 });
 
 /** Package-internal. Caller clears the returned expanded private key. */
 export function falconAccountKeypair(seed: Uint8Array, role: "sign-in" | "recovery") {
   const seed48 = expandSeed(sha384, seed, role === "sign-in" ? SIGN_IN_KEYGEN : RECOVERY_KEYGEN);
   try {
-    return falcon512padded.keygen(seed48);
+    return falcon1024padded.keygen(seed48);
   } finally {
     seed48.fill(0);
   }
@@ -111,7 +111,7 @@ export function withFalconRecoveryKey<T>(seed: Uint8Array, use: (key: FalconReco
         if (!(message instanceof Uint8Array) || message.length === 0 || message.length > 1_048_576) {
           throw new DerivationError("Message must contain 1–1048576 bytes.", "invalid-message");
         }
-        return falcon512padded.sign(message, secretKey);
+        return falcon1024padded.sign(message, secretKey);
       },
     }));
     if (typeof result === "object" && result !== null && "then" in result && typeof result.then === "function") {

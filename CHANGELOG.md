@@ -5,6 +5,12 @@ published to npm, and consumers pin a reviewed commit SHA (see the
 [README](README.md#install)). Entries are drawn from the annotated tag messages
 and the commit history.
 
+## v0.20.0-alpha.0 (unreleased)
+
+**Breaking change.** Account sign-in, recovery and registered Kalvora wallets use padded Falcon-1024 exclusively. Account public keys are 1,793 bytes and signatures are 1,280 bytes. New account and recovery derivations use distinct 1024 profile and domain identifiers.
+
+Enroll accounts in a fresh service namespace. Existing Falcon-512 accounts and chain addresses need the v0.19 SDK and their original recovery material. Existing variant-2 chain wallets retain their HD v2 derivation and addresses.
+
 ## v0.19.0-alpha.0 — 2026-12-04 (alpha pre-release)
 
 **Breaking change.** The client and identity service use padded Falcon-512 for account registration,

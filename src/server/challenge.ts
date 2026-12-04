@@ -7,7 +7,7 @@ import { IdentityError } from "./errors.js";
 import type { ChallengePurpose } from "./types.js";
 
 export const CHALLENGE_DOMAIN = "web2-ish-self-custody auth challenge v1";
-export const FALCON_CHALLENGE_DOMAIN = "web2-ish-self-custody auth challenge falcon512 v2";
+export const FALCON_CHALLENGE_DOMAIN = "web2-ish-self-custody auth challenge falcon1024 v1";
 
 const hex64 = /^[0-9a-f]{64}$/u;
 
@@ -46,7 +46,7 @@ export function buildChallengeMessage(input: ChallengeMessageInput): string {
     throw new IdentityError("Challenge nonce must be 32 hex-encoded bytes.", "invalid-request");
   }
   return [
-    input.curve === "falcon512" ? FALCON_CHALLENGE_DOMAIN : CHALLENGE_DOMAIN,
+    input.curve === "falcon1024" ? FALCON_CHALLENGE_DOMAIN : CHALLENGE_DOMAIN,
     assertNoLineBreak(input.serviceProfileId, "serviceProfileId"),
     assertNoLineBreak(input.applicationId, "applicationId"),
     assertNoLineBreak(input.networkId, "networkId"),
@@ -97,7 +97,7 @@ export function canonicalWalletIdentity(
     );
   }
 
-  const keyBytes = curve === "falcon512" ? 897 : 32;
+  const keyBytes = curve === "falcon1024" ? 1793 : 32;
   if (publicKeyBytes.byteLength !== keyBytes) {
     throw new IdentityError(`${curve} public keys must be ${keyBytes} bytes.`, "invalid-public-key");
   }
@@ -131,7 +131,7 @@ export function verifyChallengeSignature(
   message: string,
   signature: string,
 ): boolean {
-  if (identity.curve === "falcon512") {
+  if (identity.curve === "falcon1024") {
     return verifyAccountSignature(identity.curve, identity.publicKeyBytes, message, signature);
   }
   return identity.curve === "ed25519" && retiredAccountKeys.verifyChallenge(signature, message, identity.publicKeyBytes);

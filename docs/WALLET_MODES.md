@@ -2,7 +2,7 @@
 
 ## Registered Kalvora wallets
 
-Enroll a Falcon-512 account key for login. The registered chain wallet is a
+Enroll a Falcon-1024 account key for login. The registered chain wallet uses Falcon-1024 (variant 2) and is a
 separate association with the account UUID and deployment. Choose how to
 recover the Falcon root when the user enrolls.
 
@@ -46,6 +46,6 @@ requires an explicit chain or operator process. [Account enrollment routes](SERV
 
 ## Account sign-in and recovery
 
-The service accepts the built-in `signInFalcon512ExternalSalt` profile. In `per-account-deterministic` mode, use the account's enrollment name and salt from its saved setup. In `service-deterministic` mode, use the service salt. Both modes derive a Falcon-512 sign-in key. The chain wallet can use random-root vault custody in either mode.
+The service accepts the built-in `signInFalcon1024ExternalSalt` profile. In `per-account-deterministic` mode, use the account's enrollment name and salt from its saved setup. In `service-deterministic` mode, use the service salt. Both modes derive a Falcon-1024 sign-in key. The chain wallet can use random-root vault custody in either mode.
 
 Generate an independent account recovery seed with `generateFalconRecoverySeed()`. The client backs up the seed privately, uses `withFalconRecoveryKey` to obtain its public key, and proves possession when enrolling it. Recovery with that seed rebinds the account to a new sign-in key. Save a chain wallet backup before changing credentials if its root came from a password-derived application secret. [Service and client example](../README.md#quick-start)

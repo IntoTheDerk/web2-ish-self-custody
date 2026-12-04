@@ -1,0 +1,10 @@
+{
+  "profile": "web2ish-sign-in-falcon1024-external-salt-v1",
+  "credentialFixture": "https://raw.githubusercontent.com/IntoTheDerk/web2-ish-self-custody/3ae275560f9a6c2eb7fd1e811b7fd04720410fcc/vectors/sign-in-ed25519-external-salt-v2.json",
+  "signInAddress": "bb9e0090826108dbe5fe3a4616f3af03ad2edd4671fcdb2a2e2d94f05740a0e7",
+  "recoverySeedFixtureField": "saltHex",
+  "recoveryPublicKeySha256": "fc174ce1d4985a816ff4c3fb9dad132bb758df4434231fe69e77526d75ade274",
+  "walletLabel": "kalvora-falcon-hd-v2-v1",
+  "walletVariant": 2,
+  "walletAddress": "BdNBsG21LoXzE19gTRvqQa4u2kt8s3ic6SVP5tbZ9Z97"
+}

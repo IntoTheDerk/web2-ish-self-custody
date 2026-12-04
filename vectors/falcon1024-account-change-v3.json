@@ -1,0 +1,17 @@
+{
+  "domain": "web2-ish-self-custody account change falcon1024 v3",
+  "serviceProfileId": "accounts.test",
+  "applicationId": "kal-account",
+  "networkId": "kal_proto",
+  "action": "recovery-key-enrollment",
+  "usernameNormalized": "ada@example.test",
+  "nonceHex": "0101010101010101010101010101010101010101010101010101010101010101",
+  "expiresAt": "2026-12-04T12:30:00.000Z",
+  "keys": {
+    "encoding": "0a followed by 1792 copies of the indicated byte, expressed as lowercase hex",
+    "accountFillByteHex": "01",
+    "recoveryFillByteHex": "02"
+  },
+  "messageBytes": 7410,
+  "messageSha256Hex": "6352aa9c210faa198d99c1b2986884d2d8b04bfdc30a47f2e0540937c548a165"
+}
