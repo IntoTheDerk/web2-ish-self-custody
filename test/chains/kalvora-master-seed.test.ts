@@ -1,3 +1,4 @@
+import "../support/withHistoricalAccountKeys.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import {
@@ -6,9 +7,7 @@ import {
   generateKalvoraAddress,
   generateKalvoraPublicKeyIdentifier,
 } from "kalvora.js/wallet";
-// @ts-expect-error Node typings are intentionally not a browser SDK dependency.
 import { Buffer } from "node:buffer";
-// @ts-expect-error Node typings are intentionally not a browser SDK dependency.
 import { runInNewContext } from "node:vm";
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import vector from "../../vectors/sign-in-ed25519-external-salt-v1.json" with { type: "json" };

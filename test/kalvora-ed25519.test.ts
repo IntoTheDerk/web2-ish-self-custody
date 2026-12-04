@@ -1,4 +1,4 @@
-// @ts-expect-error Node typings are intentionally not a browser SDK dependency.
+import "./support/withHistoricalAccountKeys.js";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {

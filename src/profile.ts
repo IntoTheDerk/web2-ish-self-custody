@@ -57,16 +57,15 @@ export type KeyDerivation = Readonly<{
 
 export type DerivationProfile = Readonly<{
   id: string;
-  curve: "ed25519";
+  curve: "ed25519" | "falcon512";
   /** Descriptive algorithm label, recorded by services alongside enrollments. */
   algorithm: string;
   saltPolicy: SaltPolicy;
   kdf: Readonly<{ N: number; r: number; p: number; dkLen: 32 }>;
   domains: ProfileDomains;
   /**
-   * Optional chain-supplied step from the 32-byte scrypt output to the 32-byte
-   * Ed25519 private key, such as HD derivation at the chain's own path. When
-   * absent, the scrypt output is the private key.
+   * Optional step from the 32-byte scrypt output to a 32-byte signing seed.
+   * When absent, the scrypt output is the signing seed.
    */
   keyDerivation?: KeyDerivation;
   codec: IdentityCodec;
@@ -100,15 +99,17 @@ function assertPowerOfTwo(value: number, field: string): void {
  * choice, it is a downgrade attack surface. Anything cheaper is rejected here
  * rather than left to a reviewer to notice.
  */
-export function defineDerivationProfile(profile: DerivationProfile): DerivationProfile {
+export function defineDerivationProfile<Curve extends DerivationProfile["curve"]>(
+  profile: DerivationProfile & { curve: Curve },
+): DerivationProfile & { curve: Curve } {
   if (!profileId.test(profile.id)) {
     throw new DerivationError(
       "Profile id must be 3-80 characters from [a-z0-9._-].",
       "invalid-profile",
     );
   }
-  if (profile.curve !== "ed25519") {
-    throw new DerivationError("Only the ed25519 curve is supported.", "invalid-profile");
+  if (profile.curve !== "ed25519" && profile.curve !== "falcon512") {
+    throw new DerivationError("Unsupported account signature algorithm.", "invalid-profile");
   }
 
   assertPowerOfTwo(profile.kdf.N, "kdf.N");
@@ -169,4 +170,15 @@ export function defineDerivationProfile(profile: DerivationProfile): DerivationP
     kdf: Object.freeze({ ...profile.kdf }),
     domains: Object.freeze({ ...profile.domains }),
   });
+}
+
+export type FalconDerivationProfile = DerivationProfile & { readonly curve: "falcon512" };
+
+/** Snapshot untrusted JS profiles before the asynchronous KDF can observe them again. */
+export function requireFalconProfile(profile: DerivationProfile): FalconDerivationProfile {
+  const snapshot = { ...profile };
+  if (snapshot.curve !== "falcon512") {
+    throw new DerivationError("This SDK requires a Falcon-512 profile.", "invalid-profile");
+  }
+  return defineDerivationProfile({ ...snapshot, curve: "falcon512" });
 }

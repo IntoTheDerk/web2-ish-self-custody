@@ -1,8 +1,10 @@
 import type { DerivationProfile } from "../profile.js";
 import { resolveIdentityServiceConfig } from "./config.js";
 import { IdentityError } from "./errors.js";
+import { walletCurve } from "./records.js";
 import {
   applyMigrationStatement,
+  assertIdentifier,
   identityMigrations,
   type IdentityMigration,
 } from "./migrations.js";
@@ -110,7 +112,7 @@ export async function readPlatformSalt(
   config: PlatformSaltConfig,
 ): Promise<PublishedDerivationProfile> {
   const resolved = resolve(config);
-  const prefix = resolved.tablePrefix;
+  const prefix = assertIdentifier(resolved.tablePrefix, "tablePrefix");
 
   const rows = await sql.query(
     `SELECT service_profile_id, profile_id, algorithm, curve, application_id,
@@ -134,7 +136,7 @@ export async function readPlatformSalt(
     profileId: textColumn(row, "profile_id"),
     codecId: resolved.profile.codec.id,
     algorithm: textColumn(row, "algorithm"),
-    curve: "ed25519",
+    curve: walletCurve(textColumn(row, "curve")),
     applicationId: textColumn(row, "application_id"),
     networkId: textColumn(row, "network_id"),
     publicSaltHex: textColumn(row, "public_salt_hex"),
@@ -148,8 +150,14 @@ export async function readPlatformSalt(
 
   if (
     published.profileId !== resolved.profile.id ||
+    published.curve !== resolved.profile.curve ||
+    published.algorithm !== resolved.profile.algorithm ||
     published.applicationId !== resolved.applicationId ||
-    published.networkId !== resolved.networkId
+    published.networkId !== resolved.networkId ||
+    published.kdf.N !== resolved.profile.kdf.N ||
+    published.kdf.r !== resolved.profile.kdf.r ||
+    published.kdf.p !== resolved.profile.kdf.p ||
+    published.kdf.dkLen !== resolved.profile.kdf.dkLen
   ) {
     throw new IdentityError(
       "The stored platform salt does not match this service configuration; every wallet in this namespace depends on it.",

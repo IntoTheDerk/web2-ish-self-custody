@@ -1,3 +1,4 @@
+import "./support/withHistoricalAccountKeys.js";
 import { describe, expect, it } from "vitest";
 import { withDerivedWallet } from "../src/derive.js";
 import { defineDerivationProfile, type KeyDerivation } from "../src/profile.js";

@@ -1,26 +1,169 @@
 # Protocol
 
-This document is the wire specification. It has four parts:
+Web2ish v0.19 uses padded Falcon-512 for account sign-in, recovery and account changes. Kalvora chain wallets use separate Falcon HD v2 keys. A service pins the account derivation profile, application ID, network ID and its own service profile ID. Its published metadata and account records identify the keys across devices.
 
-1. **The generic transcript** — the rule every profile follows, parameterized
-   over that profile's domain-separation strings, salt policy, KDF parameters,
-   and optional key-derivation step. It contains no chain-specific value.
-2. **The Kalvora instance** — the exact literal constants that turn the generic
-   rule into the bundled Kalvora profile, and the Kalvora wallet opened from a
-   master seed.
-3. **The sign-in profile** — the chain-neutral profile whose key signs in to an
-   identity service and is not a wallet on any chain, and its successor at a
-   higher scrypt cost, the sign-in profile v2.
-4. **The account-change message** — the bytes a client signs to change its own
-   identity-service account: rotate its enrolled key, change its email, enroll
-   or remove a recovery key, or recover the account with one.
+## Account sign-in profile
 
-Someone should be able to reimplement any part from this document alone: part 1
-to support a new chain, parts 2 to 4 to reproduce the committed vectors byte
-for byte. Where this document and the committed source disagree, the source and
-the vectors are the contract.
+| Field | Wire value |
+| --- | --- |
+| Profile ID | `web2ish-sign-in-falcon512-external-salt-v1` |
+| Curve | `falcon512` |
+| Codec ID | `web2ish-sign-in-falcon512-hex-v1` |
+| Algorithm | `scrypt-sha512-hkdf-sha256-hkdf-sha384-falcon512-padded-external-32-v1` |
+| Key derivation ID | `hkdf-sha256-falcon512-sign-in-root-v1` |
+| Salt policy | `external-32` |
+| scrypt parameters | `N=262144, r=8, p=1, dkLen=32` |
 
----
+### Inputs
+
+Trim the username's leading and trailing runs of ASCII HT, LF, FF, CR and space. Lowercase ASCII A–Z and require 3–120 characters in the range U+0021 through U+007E. Encode the password exactly as entered in UTF-8. Accept well-formed UTF-8 containing at least ten Unicode code points and at most 1,024 bytes. Preserve whitespace, letter case and normalization form in the password.
+
+Trim and lowercase the application and network IDs and require each to match `^[a-z0-9][a-z0-9._:-]{0,79}$`. Use the deployment's 32-byte external salt verbatim. For per-account setup, store and restore the same salt for that normalized username. The optional server-keyed salt transforms the public salt before this step. [Server-keyed salt](#server-keyed-salt)
+
+### Derivation
+
+All strings are UTF-8. `LF` denotes one byte `0a`. Hexadecimal strings use lowercase ASCII. `join_LF` separates adjacent fields with one LF and adds no trailing LF.
+
+```text
+D_password = "web2-ish-self-custody Falcon-512 sign-in password hash v1" || LF
+D_entropy  = "web2-ish-self-custody Falcon-512 sign-in external salt entropy v1"
+D_root     = "web2-ish-self-custody Falcon-512 sign-in root v1"
+D_sign     = "web2-ish-self-custody Falcon-512 sign-in keygen v1"
+
+passwordHash = SHA512(D_password || passwordBytes)
+entropy      = SHA512(join_LF(D_entropy, applicationId, networkId, usernameNormalized, hex(passwordHash)))
+masterSeed   = scrypt(password=entropy, salt=externalSalt, N=262144, r=8, p=1, dkLen=32)
+accountRoot  = HKDF-SHA256(IKM=masterSeed,  salt=D_root, info=D_root, L=32)
+keygenSeed   = HKDF-SHA384(IKM=accountRoot, salt=D_sign, info=D_sign, L=48)
+keypair      = falcon512padded.keygen(keygenSeed)
+```
+
+HKDF uses the RFC 5869 extract and expand steps. Falcon uses the round-3 Falcon-512 padded format and the seeded key generation implemented by `@noble/post-quantum` 0.7.1. Use the published known answers to check interoperability. [Sign-in vector](../vectors/sign-in-falcon512-external-salt-v1.json)
+
+### Public keys and proofs
+
+A raw Falcon-512 public key is 897 bytes. Its header is `09` and the remaining 896 bytes contain 512 unsigned 14-bit coefficients, most significant bit first. Each coefficient must be less than 12289. The canonical account public key identifier is `F_` followed by the entire raw key in 1,794 lowercase hex characters. The account address is SHA-256 of those 897 raw bytes, encoded as 64 lowercase hex characters.
+
+Sign the exact challenge or account-change message bytes using `falcon512padded.sign`. A detached signature is exactly 666 bytes. Encode it as 1,332 lowercase hex characters for the identity service. Falcon signing uses randomness, so verify signatures over the expected bytes under the expected key. The server chooses verification from its pinned profile.
+
+## Recovery key
+
+`generateFalconRecoverySeed()` generates 32 independent random bytes. Back up those bytes privately and use `withFalconRecoveryKey(seed, callback)` on each device that must sign as the recovery authority. Key generation uses its own HKDF domain.
+
+```text
+D_recovery = "web2-ish-self-custody Falcon-512 recovery keygen v1"
+keygenSeed = HKDF-SHA384(IKM=recoverySeed, salt=D_recovery, info=D_recovery, L=48)
+keypair    = falcon512padded.keygen(keygenSeed)
+```
+
+The `recoveryPublicKey` field carries the raw 897-byte public key as lowercase hex. At enrollment the account key authorizes the recovery key, which supplies its own possession proof. Recovery completion consumes the active recovery factor and rebinds the account to a new sign-in key. A chain wallet with an encrypted root has its own recovery codes. [Account changes](#account-change-message) · [Wallet modes](WALLET_MODES.md)
+
+## Authentication challenge
+
+Sign these eight UTF-8 lines, joined by LF, with no trailing LF. The purpose of a sign-up is `registration` and the purpose of a sign-in is `login`. A service issues a `rotation` challenge as the source of the nonce and expiry for a separate account-change message.
+
+```text
+web2-ish-self-custody auth challenge falcon512 v2
+<serviceProfileId>
+<applicationId>
+<networkId>
+<purpose>
+<usernameNormalized>
+<nonceHex>
+<expiresAt>
+```
+
+The nonce is 32 bytes in lowercase hex. Expiry is UTC in ISO 8601 format with milliseconds, as produced by JavaScript `Date.toISOString()`. The server verifies the signature against its one-use challenge and the applicable account key.
+
+<a id="part-4--the-account-change-message"></a>
+
+## Account-change message
+
+`buildAccountChangeMessage` encodes these ten lines as UTF-8, joined by LF with no trailing LF. The server reconstructs the message from its account, service and challenge records. Both possession proofs in a two-key action cover identical bytes.
+
+```text
+web2-ish-self-custody account change v2
+<serviceProfileId>
+<applicationId>
+<networkId>
+<action>
+<usernameNormalized>
+<nonceHex>
+<expiresAt>
+<authorizer>
+<subject>
+```
+
+The account principal is `key:F_<1794 lowercase hex>`. The recovery principal is `recovery-key:<1794 lowercase hex>`. Both contain the complete canonical Falcon-512 public key including its `09` header. Reset IDs are lowercase UUIDs. Email subjects use the address returned by `normalizeEmail`, and host labels match `^[a-z0-9][a-z0-9._:-]{2,79}$`. The builder rejects invalid principal forms, action names and fields containing line breaks. [Account-change vector](../vectors/falcon-account-change-v2.json)
+
+### Actions
+
+| action | authorizer | subject | who signs |
+| --- | --- | --- | --- |
+| `sign-in-key-rotation` | `key:<current>` | `key:<new>` | both keys |
+| `email-change` | `key:<current>` | `email:<normalized address>` | the key |
+| `recovery-key-enrollment` | `key:<current>` | `recovery-key:<hex>` | both keys |
+| `recovery-key-removal` | `key:<current>` | `none` | the key |
+| `recovery-begin` | `recovery-key:<hex>` | `none` | the recovery key |
+| `recovery-reset` | `recovery-key:<hex>` | `key:<new>` | both keys |
+| `reauthentication` | `key:<current>` | `host:<label>` | the key |
+| `email-reset-setting` | `key:<current>` | `setting:on` or `setting:off` | the key |
+| `signed-in-reset-setting` | `key:<current>` | `setting:on` or `setting:off` | the key |
+| `email-reset` | `email:<resetId>` | `key:<new>` | the new key only |
+| `signed-in-reset` | `session-reset:<resetId>` | `key:<new>` | the new key only |
+
+## Application secrets
+
+An application can ask the same derivation for secrets of its own: one 32-byte
+value per label it chooses, computed from the scrypt output in the
+same run as the wallet.
+
+```ts
+withDerivedWallet(credentials, (wallet, secrets) => …, { applicationSecrets: ["example-secret-v1"] })
+```
+
+`secrets` is a `ReadonlyMap` from label to secret, in request order, and is
+empty when none are requested. Requesting none, the default, computes nothing
+beyond the wallet, and the wallet is the same either way.
+
+### Construction
+
+Write `D_app` for the core-wide domain string
+`web2-ish-self-custody application secret v1` (43 bytes, UTF-8, no trailing
+newline). It is not a profile field: every profile uses the same one.
+
+```
+PRK    = HMAC-SHA256( key = utf8(D_app), data = masterSeed )            HKDF-Extract, salt = utf8(D_app)
+info   = utf8( D_app ‖ "\n" ‖ profile.id ‖ "\n" ‖ applicationId ‖ "\n" ‖ networkId ‖ "\n" ‖
+               normalizedUsername ‖ "\n" ‖ label )
+secret = HKDF-Expand-SHA256( PRK, info, L = 32 )  =  HMAC-SHA256( PRK, info ‖ 0x01 )
+```
+
+- `masterSeed` is the 32-byte output of scrypt, before the
+  profile's key-derivation step. `applicationId` and `networkId` are the
+  canonical context values, `normalizedUsername` is the normalized username, and
+  `profile.id` is the profile's id. HKDF is RFC 5869 with SHA-256.
+- `info` has six lines joined by a single `\n` and no trailing newline. The
+  profile id, the context values, the normalized username and the label each
+  come from an alphabet without a line break, so `info` is unambiguous.
+- The profile id is in `info` although it is not in the wallet transcript. Two
+  profiles that share a transcript derive the same wallet but different
+  secrets.
+
+### Labels
+
+- A label must match `^[a-z0-9][a-z0-9._:-]{2,79}$`: 3 to 80 characters,
+  starting with an ASCII letter or digit. It is not canonicalized, so an
+  uppercase label is rejected rather than folded.
+- Labels in one request must be unique.
+- Both rules fail with `invalid-secret-label` before any KDF work, as does an
+  options value that is not an object or an `applicationSecrets` that is not an
+  array.
+- Each secret depends only on its own label. Request order, and which other
+  labels are requested, change nothing.
+- The application owns its labels. A label names one secret for good, so an
+  application versions its labels itself (`example-secret-v1`), and a new label
+  is a new, independent secret.
 
 ## Registered Kalvora Falcon custody
 
@@ -62,6 +205,27 @@ Rewrap verifies the decrypted root against the independently enrolled descriptor
 before replacing the password wrapper. The HD recipe, envelope format and
 off-chain enrollment challenge each have their own identifier. Historical
 Ed25519 derivations, codecs and vault formats retain their original identifiers.
+
+The account key and the proposed chain-wallet key each sign the UTF-8 compact JSON encoding of the following ordered array. `vaultDigest` is `null` or the lowercase SHA-256 hex digest of the validated ciphertext envelope encoded as UTF-8 compact JSON with lexicographically sorted object keys.
+
+```text
+["web2ish-kalvora-falcon-enrollment-v1", serviceProfileId, accountId, deploymentId,
+ scheme, accountIndex, variant, walletHash, address, publicKey, expectedRevision,
+ vaultDigest, challengeId, expiresAt]
+```
+
+The server verifies the deployment, chain address and both proofs, then consumes the challenge and checks the expected revision before writing the descriptor and optional vault.
+
+## Versioning
+
+A change to a credential transcript, KDF, key-generation recipe, codec, or address encoding requires a new immutable ID and vector. A change to an authentication or account-change transcript requires a new domain. Persist the original profile, codec, application, network and salt with the account. Record each chain wallet's scheme, variant, hash, account index and public descriptor.
+
+# Historical protocol archive (v0.18.0-alpha.0)
+
+The following four parts reproduce the specifications for programs pinned to v0.18.0-alpha.0. The Ed25519 profile IDs, code examples, vault formats, and vectors in this archive belong to that release. [Tagged protocol](https://github.com/IntoTheDerk/web2-ish-self-custody/blob/v0.18.0-alpha.0/docs/PROTOCOL.md)
+
+<details>
+<summary>Read the v0.18.0-alpha.0 account, wallet and account-change specifications</summary>
 
 # Part 1 — the generic transcript
 
@@ -345,7 +509,7 @@ The authentication challenge format that `web2-ish-self-custody/server` issues i
 a separate, layered specification; see
 [the server API reference](SERVER_API.md#challenge-message-format).
 
-## Application secrets
+## Application secrets (v0.18.0-alpha.0)
 
 An application can ask the same derivation for secrets of its own: one 32-byte
 value per label it chooses, computed from the scrypt output of step 4 in the
@@ -459,7 +623,7 @@ as usual under any profile.
   therefore yields new secrets, and an application must re-protect whatever it
   sealed under the old ones before the old password is gone.
 
-## Versioning
+## Versioning (v0.18.0-alpha.0)
 
 Changing any byte of a domain string, transcript layout, normalization rule, KDF
 parameter, salt policy, curve rule, or codec requires a **new profile id**, and a
@@ -1416,7 +1580,11 @@ once.
 `npm run verify:ci`'s "python vectors" gate runs both.
 
 
-# Part 5 — the server-keyed salt
+</details>
+
+<a id="part-5--the-server-keyed-salt"></a>
+
+## Server-keyed salt
 
 An optional layer over any `external-32` profile. It changes only the 32-byte
 `salt` the profile is given; no profile, id, transcript or codec changes.
@@ -1453,9 +1621,9 @@ fixed wire surface; any change is a new domain string.
 
 **Known answer.** `vectors/oprf-salt-v1.json` fixes `M`, `P`, the username,
 the password, the public salt and the blinding randomness (48 bytes) and gives
-the blinded element, the answer, the salt and the sign-in public key that
-`signInEd25519ExternalSaltV2` derives under it. The blind there is the test
-hook of `startOprfSalt`; production uses the platform CSPRNG.
+the blinded element, the answer and the external salt. Its final sign-in key
+belongs to the archived v0.18.0-alpha.0 profile. The blinding randomness in
+production comes from the platform CSPRNG.
 
 **Transport.** The SDK router does not mount a route. A host exposes
 `createOprfServer(...).evaluate(username, blinded)` itself, where it can rate

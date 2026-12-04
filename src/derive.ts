@@ -1,4 +1,3 @@
-import { ed25519 } from "@noble/curves/ed25519.js";
 import { extract } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { scryptAsync } from "@noble/hashes/scrypt.js";
@@ -8,11 +7,12 @@ import { canonicalizeContext, fingerprint, utf8 } from "./encoding.js";
 import { DerivationError } from "./errors.js";
 import { assertWalletPassword, normalizeUsername } from "./normalization.js";
 import type { DerivationProfile } from "./profile.js";
+import { accountKeypairFromSeed, signAccountMessage } from "./seed.js";
 import type { DerivationCredentials, DerivedIdentity, DerivedWallet } from "./types.js";
 
 const EXTERNAL_SALT_BYTES = 32;
 const MAXIMUM_MESSAGE_BYTES = 1_048_576;
-const ED25519_KEY_BYTES = 32;
+const SIGNING_SEED_BYTES = 32;
 
 /**
  * The HKDF-Extract salt of every application secret and the first line of its
@@ -29,6 +29,7 @@ const NO_APPLICATION_SECRETS: readonly string[] = Object.freeze([]);
 
 type Derived = {
   seed: Uint8Array;
+  secretKey: Uint8Array;
   identity: DerivedIdentity;
   /** In request order. Empty unless labels were passed to `derive`. */
   secrets: readonly (readonly [label: string, secret: Uint8Array])[];
@@ -147,7 +148,7 @@ function deriveChainKey(profile: DerivationProfile, masterSeed: Uint8Array): Uin
   } finally {
     input.fill(0);
   }
-  if (!(key instanceof Uint8Array) || key.byteLength !== ED25519_KEY_BYTES) {
+  if (!(key instanceof Uint8Array) || key.byteLength !== SIGNING_SEED_BYTES) {
     if (key instanceof Uint8Array) key.fill(0);
     throw new DerivationError(
       `Key derivation "${profile.keyDerivation?.id}" must return exactly 32 bytes.`,
@@ -171,7 +172,8 @@ export async function deriveWalletSeedUnsafe(
 ): Promise<{ seed: Uint8Array; identity: DerivedIdentity }> {
   // Never requests application secrets, so `derive` computes no PRK on this
   // path and nothing derived from the master seed reaches the vault.
-  const { seed, identity } = await derive(credentials, NO_APPLICATION_SECRETS);
+  const { seed, secretKey, identity } = await derive(credentials, NO_APPLICATION_SECRETS);
+  secretKey.fill(0);
   return { seed, identity };
 }
 
@@ -291,6 +293,7 @@ async function derive(
   let walletEntropy: Uint8Array | undefined;
   let masterSeed: Uint8Array | undefined;
   let seed: Uint8Array | undefined;
+  let secretKey: Uint8Array | undefined;
   let secrets: Derived["secrets"] = [];
 
   try {
@@ -354,16 +357,19 @@ async function derive(
       }
     }
 
-    const publicKeyBytes = ed25519.getPublicKey(seed);
+    const keypair = accountKeypairFromSeed(seed, profile.curve);
+    secretKey = keypair.secretKey;
+    const publicKeyBytes = keypair.publicKey;
     const address = profile.codec.encodeAddress(publicKeyBytes);
 
     return {
       seed,
+      secretKey,
       secrets,
       identity: Object.freeze({
         profileId: profile.id,
         codecId: profile.codec.id,
-        curve: "ed25519",
+        curve: profile.curve,
         normalizedUsername,
         address,
         publicKey: profile.codec.encodePublicKey(publicKeyBytes),
@@ -373,6 +379,7 @@ async function derive(
     };
   } catch (error) {
     seed?.fill(0);
+    secretKey?.fill(0);
     for (const [, secret] of secrets) secret.fill(0);
     throw error;
   } finally {
@@ -449,7 +456,7 @@ export async function withDerivedWallet<T>(
           "invalid-message",
         );
       }
-      return ed25519.sign(message, derived.seed);
+      return signAccountMessage(derived.identity.curve, message, derived.secretKey);
     },
   });
 
@@ -479,6 +486,7 @@ export async function withDerivedWallet<T>(
   } finally {
     active = false;
     derived.seed.fill(0);
+    derived.secretKey.fill(0);
     for (const [, secret] of derived.secrets) secret.fill(0);
   }
 }

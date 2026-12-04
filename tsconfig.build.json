@@ -7,6 +7,12 @@
     "rootDir": "src",
     "sourceMap": true
   },
-  "include": ["src/**/*.ts"],
+  "include": [
+    "src/client.ts",
+    "src/server/public.ts",
+    "src/chains/kalvoraFalcon.ts",
+    "src/chains/kalvoraFalconWorker.ts",
+    "src/chains/kalvoraIntent.ts"
+  ],
   "exclude": ["test"]
 }

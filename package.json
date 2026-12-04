@@ -1,7 +1,7 @@
 {
   "name": "web2-ish-self-custody",
-  "version": "0.18.0-alpha.0",
-  "description": "Client-side custody and a portable identity service with Ed25519 sign-in and registered Kalvora Falcon wallets.",
+  "version": "0.19.0-alpha.0",
+  "description": "Falcon account sign-in, account recovery and registered Kalvora wallet custody.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/IntoTheDerk/web2-ish-self-custody.git"
@@ -14,12 +14,8 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./chains/kalvora": {
-      "types": "./dist/chains/kalvora.d.ts",
-      "import": "./dist/chains/kalvora.js"
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js"
     },
     "./chains/kalvora-falcon": {
       "types": "./dist/chains/kalvoraFalcon.d.ts",
@@ -30,8 +26,8 @@
       "import": "./dist/chains/kalvoraIntent.js"
     },
     "./server": {
-      "types": "./dist/server/index.d.ts",
-      "import": "./dist/server/index.js"
+      "types": "./dist/server/public.d.ts",
+      "import": "./dist/server/public.js"
     },
     "./server/adapters/neon": {
       "types": "./dist/server/adapters/neon.d.ts",
@@ -44,18 +40,16 @@
   },
   "files": [
     "dist",
-    "docs",
-    "scripts/requirements-vector-verifier-ci.txt",
-    "scripts/verify_account_change_vector.py",
-    "scripts/verify_kalvora_external_salt_vector.py",
-    "vectors",
+    "docs/*.md",
+    "vectors/*falcon*.json",
+    "vectors/oprf-salt-v1.json",
     "README.md",
     "SECURITY.md",
     "LICENSE"
   ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "build": "npm run clean && tsc -p tsconfig.build.json && node scripts/check-falcon-artifact.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:server:integration": "vitest run test/server/service.integration.test.ts",
@@ -70,7 +64,7 @@
     "wallet",
     "deterministic",
     "scrypt",
-    "ed25519",
+    "falcon",
     "kalvora",
     "browser"
   ],
@@ -81,10 +75,11 @@
   "dependencies": {
     "@noble/curves": "2.0.1",
     "@noble/hashes": "2.0.1",
+    "@noble/post-quantum": "0.7.1",
     "bs58": "6.0.0"
   },
   "peerDependencies": {
-    "kalvora.js": "0.0.1-alpha.1 || 0.0.1-alpha.2 || 0.0.1-alpha.3 || 0.0.2-alpha.1"
+    "kalvora.js": "0.0.2-alpha.1"
   },
   "peerDependenciesMeta": {
     "kalvora.js": {

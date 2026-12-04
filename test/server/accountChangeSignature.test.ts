@@ -1,3 +1,4 @@
+import "../support/withHistoricalAccountKeys.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { describe, expect, it } from "vitest";
@@ -5,7 +6,7 @@ import {
   assertStrictEd25519PublicKey,
   isStrictEd25519PublicKey,
   verifyAccountChangeSignature,
-} from "../../src/server/accountChangeSignature.js";
+} from "../support/historicalAccountSignatures.js";
 import { verifyChallengeSignature } from "../../src/server/challenge.js";
 import { IdentityError } from "../../src/server/errors.js";
 import vector from "../../vectors/account-change-v1.json" with { type: "json" };

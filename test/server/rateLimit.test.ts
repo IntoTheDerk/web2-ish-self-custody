@@ -1,3 +1,4 @@
+import "../support/withHistoricalAccountKeys.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { describe, expect, it } from "vitest";
 import { kalvoraEd25519ExternalSalt } from "../../src/chains/kalvora.js";

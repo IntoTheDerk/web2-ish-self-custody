@@ -1,6 +1,6 @@
 import { assertCodecRoundTrip } from "../codec.js";
+import { signInFalcon512Codec, signInFalcon512ExternalSalt } from "../falconAccount.js";
 import type { DerivationProfile } from "../profile.js";
-import { signInEd25519Codec } from "../signIn.js";
 import { IdentityError } from "./errors.js";
 import type {
   EmailVerificationCodeFormat,
@@ -32,6 +32,19 @@ const defaults = Object.freeze({
 
 /** 100 years: a bound that refuses a typo without limiting any real policy. */
 const MAX_AUDIT_RETENTION_DAYS = 36_500;
+
+/** The released service accepts only the current, immutable account profile. */
+export function falconAccountConfig<T extends { profile: DerivationProfile }>(config: T): T & { profile: typeof signInFalcon512ExternalSalt } {
+  const profile = config.profile;
+  if (profile?.curve !== "falcon512" || profile.id !== signInFalcon512ExternalSalt.id ||
+      profile.codec?.id !== signInFalcon512Codec.id) {
+    throw new IdentityError("This service requires the Falcon-512 account profile in a fresh namespace.", "invalid-service-profile");
+  }
+  if ("walletMode" in config && config.walletMode === "random-vault") {
+    throw new IdentityError("Falcon account sign-in requires a deterministic wallet mode.", "invalid-service-profile");
+  }
+  return { ...config, profile: signInFalcon512ExternalSalt };
+}
 
 function assertPositiveInteger(value: number, field: string, max: number): number {
   if (!Number.isInteger(value) || value <= 0 || value > max) {
@@ -82,7 +95,12 @@ function assertServiceableProfile(profile: DerivationProfile): DerivationProfile
   // A codec that cannot decode what it encodes would let the service enroll
   // wallets it can never authenticate again. Cheap to check once at startup.
   try {
-    assertCodecRoundTrip(profile.codec, new Uint8Array(32).fill(7));
+    if (profile.curve !== "ed25519" && profile.curve !== "falcon512") {
+      throw new Error("Unknown profile curve.");
+    }
+    const sample = profile.curve === "falcon512" ? new Uint8Array(897) : new Uint8Array(32).fill(7);
+    if (profile.curve === "falcon512") sample[0] = 9;
+    assertCodecRoundTrip(profile.codec, sample);
   } catch {
     throw new IdentityError(
       `Identity codec "${profile.codec.id}" does not round-trip its own encoding.`,
@@ -238,7 +256,8 @@ export function resolveIdentityServiceConfig(
   const profile = assertServiceableProfile(config.profile);
   // A random-vault key comes from no password derivation, so under the sign-in
   // profile there would be no application secret and no wallet beside it.
-  if (walletMode === "random-vault" && profile.codec.id === signInEd25519Codec.id) {
+  if (walletMode === "random-vault" &&
+      (profile.codec.id === "web2ish-sign-in-ed25519-hex-v1" || profile.codec.id === signInFalcon512Codec.id)) {
     throw new IdentityError(
       `Profile "${profile.id}" enrolls a password-derived sign-in key; random-vault mode needs a chain wallet profile.`,
       "invalid-service-profile",

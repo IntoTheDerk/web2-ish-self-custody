@@ -7,10 +7,10 @@
  */
 
 import { utf8 } from "../../encoding.js";
-import type { IdentityService } from "../contract.js";
+import { falconAccountConfig } from "../config.js";
+import type { IdentityService, IdentityServiceConfig, SecondFactorIdentityServiceConfig } from "../public.js";
 import { createIdentityService } from "../service.js";
 import { pgDriver, type PgQueryable } from "../sql.js";
-import type { IdentityServiceConfig, SecondFactorIdentityServiceConfig } from "../types.js";
 
 export type PgIdentityServiceOptions = Readonly<{
   pool: PgQueryable;
@@ -26,7 +26,7 @@ export function createPgIdentityService(
 ): IdentityService;
 export function createPgIdentityService(options: PgIdentityServiceOptions): IdentityService<boolean>;
 export function createPgIdentityService(options: PgIdentityServiceOptions): IdentityService<boolean> {
-  return createIdentityService(pgDriver(options.pool), options.config);
+  return createIdentityService(pgDriver(options.pool), falconAccountConfig(options.config)) as IdentityService<boolean>;
 }
 
 export type NodeHeaders = Readonly<Record<string, string | string[] | undefined>>;

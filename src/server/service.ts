@@ -10,13 +10,14 @@ import {
 import { resolveIdentityServiceConfig } from "./config.js";
 import { accountChangeOperations, type RateLimitName } from "./accountChanges.js";
 import { accountResetOperations } from "./accountResets.js";
-import { assertStrictEd25519PublicKey } from "./accountChangeSignature.js";
+import { assertAccountPublicKey } from "./accountChangeSignature.js";
 import { accountWalletOperations } from "./accountWallets.js";
 import { falconWalletOperations } from "./falconWallets.js";
 import { secondFactorGate } from "./secondFactor.js";
 import type { IdentityService, LoginResult } from "./contract.js";
 import { IdentityError } from "./errors.js";
 import { runIdentityMigrations } from "./migrations.js";
+import { readPlatformSalt } from "./serviceProfile.js";
 import {
   assertUuid,
   booleanColumn,
@@ -29,7 +30,6 @@ import {
   sanitizeContextHash,
   sqlStateOf,
   uuidPattern,
-  walletCurve,
   type ConsumedChallenge,
 } from "./records.js";
 import {
@@ -294,13 +294,29 @@ export function createIdentityService(
   config: IdentityServiceConfig | SecondFactorIdentityServiceConfig,
 ): IdentityService<boolean>;
 export function createIdentityService(
-  sql: SqlDriver,
+  database: SqlDriver,
   config: IdentityServiceConfig | SecondFactorIdentityServiceConfig,
 ): IdentityService<boolean> {
   const resolved: ResolvedIdentityServiceConfig =
     resolveIdentityServiceConfig(config);
   const p = assertTablePrefix(resolved.tablePrefix);
   const serviceProfileId = resolved.serviceProfileId;
+  // The stored profile is immutable. Check it once per service before exposing
+  // any account table, including bearer sessions on a server that skipped migrate().
+  let publishedProfile: Promise<PublishedDerivationProfile> | undefined;
+  function loadProfile(): Promise<PublishedDerivationProfile> {
+    return publishedProfile ??= readPlatformSalt(database, resolved).catch((error: unknown) => {
+      publishedProfile = undefined;
+      throw error;
+    });
+  }
+  const sql: SqlDriver = resolved.profile.curve === "falcon512" ? {
+    kind: database.kind,
+    async query<T extends SqlRow>(text: string, params?: readonly SqlParameter[]): Promise<T[]> {
+      await loadProfile();
+      return database.query<T>(text, params);
+    },
+  } : database;
   const accountWallets = accountWalletOperations(sql, resolved);
 
   const normalizeUsername = (username: string): string => {
@@ -549,6 +565,7 @@ export function createIdentityService(
 
   const challengeMessageFor = (challenge: ConsumedChallenge): string =>
     buildChallengeMessage({
+      curve: resolved.profile.curve,
       serviceProfileId,
       applicationId: resolved.applicationId,
       networkId: resolved.networkId,
@@ -923,8 +940,6 @@ export function createIdentityService(
     return Object.freeze({ deleted: true, revokedSessions: integerColumn(row, "revoked") });
   };
 
-  let cachedDerivationProfile: PublishedDerivationProfile | null = null;
-
   const service: IdentityService<boolean> = Object.freeze<IdentityService<boolean>>({
     config: resolved,
     ...(resolved.falconWallets === undefined ? {} : {
@@ -932,63 +947,14 @@ export function createIdentityService(
     }),
 
     async migrate(): Promise<readonly number[]> {
-      const versions = await runIdentityMigrations(sql, resolved);
+      const versions = await runIdentityMigrations(database, resolved);
       await accountWallets.checkPolicy();
       return versions;
     },
 
     async derivationProfile(): Promise<PublishedDerivationProfile> {
       await accountWallets.checkPolicy();
-      if (cachedDerivationProfile !== null) {
-        return cachedDerivationProfile;
-      }
-      const rows = await sql.query(
-        `SELECT service_profile_id, profile_id, algorithm, curve, application_id,
-                network_id, encode(public_salt, 'hex') AS public_salt_hex,
-                kdf_n, kdf_r, kdf_p, kdf_dk_len
-           FROM ${p}_service_profiles
-          WHERE service_profile_id = $1::text`,
-        [serviceProfileId],
-      );
-      const row = requireSingleRow(
-        rows,
-        () =>
-          new IdentityError(
-            "Service derivation profile has not been provisioned; run migrations.",
-            "service-profile-missing",
-          ),
-      );
-      const profile: PublishedDerivationProfile = Object.freeze({
-        walletMode: resolved.walletMode,
-        serviceProfileId: textColumn(row, "service_profile_id"),
-        profileId: textColumn(row, "profile_id"),
-        codecId: resolved.profile.codec.id,
-        algorithm: textColumn(row, "algorithm"),
-        curve: walletCurve(textColumn(row, "curve")),
-        applicationId: textColumn(row, "application_id"),
-        networkId: textColumn(row, "network_id"),
-        publicSaltHex: textColumn(row, "public_salt_hex"),
-        kdf: Object.freeze({
-          N: integerColumn(row, "kdf_n"),
-          r: integerColumn(row, "kdf_r"),
-          p: integerColumn(row, "kdf_p"),
-          dkLen: integerColumn(row, "kdf_dk_len"),
-        }),
-      });
-      if (
-        profile.profileId !== resolved.profile.id ||
-        profile.applicationId !== resolved.applicationId ||
-        profile.networkId !== resolved.networkId
-      ) {
-        throw new IdentityError(
-          "Stored derivation profile does not match this service configuration; every wallet in this namespace depends on it.",
-          "invalid-service-profile",
-        );
-      }
-      // Immutable by construction (triggers reject UPDATE/DELETE/TRUNCATE),
-      // so a process-lifetime cache can never go stale.
-      cachedDerivationProfile = profile;
-      return profile;
+      return Object.freeze({ ...await loadProfile(), walletMode: resolved.walletMode });
     },
 
     async createChallenge(
@@ -1041,6 +1007,7 @@ export function createIdentityService(
         purpose: checkedPurpose,
         usernameNormalized,
         message: buildChallengeMessage({
+          curve: resolved.profile.curve,
           serviceProfileId,
           applicationId: resolved.applicationId,
           networkId: resolved.networkId,
@@ -1066,11 +1033,11 @@ export function createIdentityService(
       const wallet = canonicalWalletIdentity(resolved.profile.codec, {
         publicKey: input.publicKey,
         address: input.address,
-      });
+      }, resolved.profile.curve);
       // A small-order or non-canonical key could be "signed for" without any
       // private key (noble's default zip215 rule accepts R = identity, S = 0
       // under a small-order key), so it is never enrolled.
-      assertStrictEd25519PublicKey(wallet.publicKeyBytes);
+      assertAccountPublicKey(wallet.curve, wallet.publicKeyBytes);
       // Deliberately NOT defaulted to the username: an unset friendly name has
       // to stay distinguishable from one the user actually chose.
       const displayName =
@@ -1339,7 +1306,7 @@ export function createIdentityService(
           const identity = canonicalWalletIdentity(resolved.profile.codec, {
             publicKey,
             address,
-          });
+          }, resolved.profile.curve);
           if (verifyChallengeSignature(identity, message, input.signature)) {
             // The stored text, which the session insert re-checks as enrolled.
             verified = publicKey;
