@@ -13,7 +13,7 @@ jobs:
     strategy:
       matrix:
         node-version: [22, 24]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, gcp-public]
     services:
       postgres:
         image: postgres:15
@@ -51,7 +51,7 @@ jobs:
   attribution:
     name: no AI attribution
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, gcp-public]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
