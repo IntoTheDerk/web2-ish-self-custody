@@ -13,7 +13,7 @@ jobs:
     strategy:
       matrix:
         node-version: [22, 24]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, gcp-public]
     services:
       postgres:
         image: postgres:15
@@ -47,10 +47,11 @@ jobs:
           -r scripts/requirements-vector-verifier-ci.txt
       - run: npm ci
       - run: npm run verify
+      - name: Install the pinned Chromium for browser verification
+        if: matrix.node-version == 24
+        run: node node_modules/playwright-core/cli.js install --with-deps chromium
       - name: Verify browser recovery and transaction signing
         if: matrix.node-version == 24
-        env:
-          W2SC_CHROMIUM: /usr/bin/google-chrome
         run: node scripts/test-falcon-browser.mjs
       - name: Install the packed package with each supported Kalvora peer
         if: matrix.node-version == 24
@@ -69,7 +70,7 @@ jobs:
   attribution:
     name: no AI attribution
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, gcp-public]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
