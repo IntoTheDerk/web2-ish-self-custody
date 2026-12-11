@@ -601,10 +601,14 @@ answers only after the provider accepted it. Without that option the route
 still mints and stores a code that nobody receives, which only suits a host
 that calls `service.startEmailVerification(...)` and delivers the code itself.
 
+A start expires the username's open codes sent to the same address; codes the
+username has open at other addresses stay valid.
+
 Errors: `invalid-username`, `invalid-email` (400); `rate-limited` (429,
-including while the username or the address has spent its daily wrong-code
-budget); `email-delivery-failed` (502) when the provider refused or could not be
-reached. The stored code is left to expire, and a retry mints a fresh one.
+including while the username at that address, or the address, has spent its
+daily wrong-code budget); `email-delivery-failed` (502) when the provider
+refused or could not be reached. The stored code is left to expire, and a
+retry mints a fresh one.
 
 ### Email delivery
 
@@ -710,10 +714,10 @@ another that happened to draw the same characters — and compared in constant
 time.
 
 Every comparison counts against two daily wrong-code budgets, the username's
-and the recipient address's (20 each per 24 hours, see [Rate
-limits](#rate-limits)), and a match gives both units back. Past either budget
-every confirmation for it, the right code included, is refused, and so is a new
-start.
+at the recipient address and the recipient address's (20 each per 24 hours,
+see [Rate limits](#rate-limits)), and a match gives both units back. Past
+either budget every confirmation for it, the right code included, is refused,
+and so is a new start.
 
 Errors: `email-verification-failed` (400), also returned once the attempt budget
 is spent; `email-verification-expired` (410); `rate-limited` (429, also rules
@@ -1023,8 +1027,8 @@ const result = await service.deleteAccount(accountId, { revokeLiveSessions: true
   keyed by the account's email address alone or with its username
   (`email-verification`, `email-verification-recipient`,
   `account-reset-recipient`), and the two daily wrong-code budgets, keyed by
-  the username (`email-verification-account-failures`) and by the address
-  (`email-verification-recipient-failures`). These are unsalted SHA-256
+  the username with an address (`email-verification-account-failures`) and by
+  the address (`email-verification-recipient-failures`). These are unsalted SHA-256
   digests, so whoever knows the address or the username can tell for that day
   that it was counted. Deleting the recipient caps would let a caller reset a
   mail-flood cap by deleting and re-registering, and deleting a wrong-code
@@ -2107,27 +2111,32 @@ enrolled key, so it is 16 symbols (80 bits) instead
 
 Wrong codes are also bounded per day, in both formats, by two rules counted
 only by confirmation: `email-verification-account-failures`, 20 per 24 hours
-per normalized username, and `email-verification-recipient-failures`, 20 per
+per normalized username and recipient address, and
+`email-verification-recipient-failures`, 20 per
 24 hours per recipient address, each across every verification and caller.
 Each comparison reserves a unit in both before the digests are compared and a
 match gives them back, so only wrong codes stay counted and a burst of parallel
 guesses cannot overshoot. A full bucket refuses every confirmation and every
-new start for its username or address (`rate-limited`) until its window
-passes; the starts only read the buckets. The address bucket exists because a
-verification may precede registration, so its username is the caller's to
+new start for its username at that address, or for its address
+(`rate-limited`), until its window passes; the starts only read the buckets.
+The username's budget is per address because a start may name any address:
+wrong codes on codes mailed to a stranger's own inbox must not keep the
+username from verifying its owner's address. The address bucket exists because
+a verification may precede registration, so its username is the caller's to
 choose: per username alone, rotating usernames at one address would allow 8
 starts an hour × 5 attempts, 960 guesses a day.
 
 With `emailVerificationCodeFormat: "digits6"` a code is 6 digits, about 20
 bits, and these budgets are what keep it unguessable online: at most 5 guesses
-in 10^6 against one code (5 × 10^-6), and at most 20 wrong guesses a day per
-username and per address, so a guesser's chance of confirming an address it
-does not read is at most about 20 / 10^6 = 2 × 10^-5 a day per target. The
-budgets need no credential to spend, so whoever spends one also denies email
-verification to that username or address for the day. That adds little:
-whoever can name an address could already deny it by spending its 8 starts
-every hour, and whoever can name a username by superseding its open code with
-a new start. A database read yields any
+in 10^6 against one code (5 × 10^-6), and at most 20 wrong guesses a day at
+any one address, so a guesser's chance of confirming an address it does not
+read is at most about 20 / 10^6 = 2 × 10^-5 a day per target. The budgets need
+no credential to spend, so whoever spends one also denies email verification
+to that address for the day. That adds little: whoever can name an address
+could already deny it by spending its 8 starts every hour, and both mail that
+address. Spending a username's budget at another address, or starting a code
+for the username at another address, leaves the username's codes at its own
+address alone. A database read yields any
 `digits6` code from its digest at once (10^6 SHA-256 evaluations), as it
 yields a `symbols8` code within minutes: either confirms only that an address
 received mail, and never replaces a key.

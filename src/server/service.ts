@@ -121,13 +121,16 @@ const rateLimitRules: Readonly<Record<string, RateLimitRule>> = Object.freeze({
     limit: 20,
     windowSeconds: 3_600,
   }),
-  // Wrong email verification codes per normalized username, across all its
-  // verifications and callers, in either code format. Each confirmation of a
-  // live verification reserves a unit before comparing and gives it back on
-  // a match, so only wrong codes stay counted. A full bucket refuses every
-  // confirmation and every new start for the username until the window
-  // passes: with `digits6` a guesser gets at most 20 tries in 10^6 a day at
-  // one username.
+  // Wrong email verification codes per normalized username and recipient
+  // address, across all their verifications and callers, in either code
+  // format. Each confirmation of a live verification reserves a unit before
+  // comparing and gives it back on a match, so only wrong codes stay counted.
+  // A full bucket refuses every confirmation and every new start for that
+  // username at that address until the window passes: with `digits6` a
+  // guesser gets at most 20 tries in 10^6 a day at one username and address.
+  // Keyed by the pair, not the username alone: a start may name any address,
+  // so wrong codes sent to a stranger's own mailbox must not keep the
+  // username from verifying its owner's address.
   emailVerificationAccountFailures: Object.freeze({
     id: "email-verification-account-failures",
     limit: 20,
@@ -1906,9 +1909,9 @@ export function createIdentityService(
       const usernameNormalized = normalizeUsername(input.username);
       const email = normalizeEmail(input.email);
       // Read, not counted: wrong codes fill these buckets, starts never do. A
-      // username or an address that has spent its daily budget gets no new
-      // code to guess.
-      await checkRateLimit(accountFailuresRule, [usernameNormalized], context);
+      // username at an address, or an address, that has spent its daily
+      // budget gets no new code to guess.
+      await checkRateLimit(accountFailuresRule, [usernameNormalized, email], context);
       await checkRateLimit(recipientFailuresRule, [email], context);
       await enforceRateLimit(
         requireRule("emailVerification"),
@@ -1934,6 +1937,7 @@ export function createIdentityService(
                    SET expires_at = (SELECT at FROM clock)
                  WHERE service_profile_id = $2::text
                    AND username_normalized = $3::text
+                   AND email = $4::text
                    AND consumed_at IS NULL
                    AND expires_at > (SELECT at FROM clock)
                  RETURNING 1
@@ -2032,10 +2036,11 @@ export function createIdentityService(
         );
       }
 
-      // Counted against the username's daily budget before the comparison
-      // and given back on a match, so parallel wrong guesses cannot all pass
-      // a read of the bucket. Past the budget even the right code is refused.
-      const accountSubject = [textColumn(attempt, "username_normalized")];
+      // Counted against the username's daily budget at this address before
+      // the comparison and given back on a match, so parallel wrong guesses
+      // cannot all pass a read of the bucket. Past the budget even the right
+      // code is refused.
+      const accountSubject = [textColumn(attempt, "username_normalized"), textColumn(attempt, "email")];
       const recipientSubject = [textColumn(attempt, "email")];
       const accountWindow = await reserveRateLimitUnit(accountFailuresRule, accountSubject, context);
       // A full address budget refuses before any comparison, so the
