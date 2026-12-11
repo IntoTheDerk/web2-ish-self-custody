@@ -33,6 +33,9 @@ and the commit history.
   and recovery by email is still on. An email reset ticket issued by an
   earlier release (its key already replaced) is redeemed as before. No
   migration.
+- **OPRF identity element (KA2-213).** `startOprfSalt(...).finish` and
+  `createOprfServer(...).evaluate` refuse the identity element (32 zero bytes)
+  with `invalid-salt`, as RFC 9497 requires. Honest exchanges never produce it.
 
 ## v0.20.0-alpha.0 (unreleased)
 

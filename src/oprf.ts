@@ -56,6 +56,11 @@ function assertElement(value: unknown, what: string): asserts value is Uint8Arra
   if (!(value instanceof Uint8Array) || value.byteLength !== OPRF_ELEMENT_BYTES) {
     throw new DerivationError(`The ${what} must be exactly 32 bytes.`, "invalid-salt");
   }
+  // The identity's only encoding (RFC 9497 section 2.1): an answer of it would
+  // make the salt independent of the service's key.
+  if (value.every((byte) => byte === 0)) {
+    throw new DerivationError(`The ${what} is not valid.`, "invalid-salt");
+  }
 }
 
 /**

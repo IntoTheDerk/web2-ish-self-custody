@@ -1618,7 +1618,10 @@ salt     = HMAC-SHA256(key = output,
 ```
 
 `salt` replaces the public salt as the profile's external salt. The password
-is the raw bytes, exactly as for the profile itself. Every string above is
+is the raw bytes, exactly as for the profile itself. The service refuses a
+`blinded`, and the client an `evaluated`, that is the identity element (32
+zero bytes), as RFC 9497 §2.1's `DeserializeElement` requires: an identity
+answer would make the salt independent of the service's key. Every string above is
 fixed wire surface; any change is a new domain string.
 
 **Known answer.** `vectors/oprf-salt-v1.json` fixes `M`, `P`, the username,
