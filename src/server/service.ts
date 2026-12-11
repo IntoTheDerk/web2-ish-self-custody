@@ -168,15 +168,21 @@ const rateLimitRules: Readonly<Record<string, RateLimitRule>> = Object.freeze({
     limit: 8,
     windowSeconds: 3_600,
   }),
-  // Codes submitted to the second factor of one account, whatever the ticket
-  // or the caller's address. Only used with the `secondFactor` option. Each
+  // Codes submitted to the second factor of one account on one kind of
+  // ticket (a login, an email reset, a recovery), whatever the ticket or the
+  // caller's address. Only used with the `secondFactor` option. Each
   // submission reserves a unit before the host's `verify` runs and gives it
   // back when the verdict is `ok` or `locked`, so only wrong codes (and
   // verifier failures) stay counted. A full bucket refuses every submission
-  // on every outstanding ticket of the account, and a sign-in that needs the
-  // factor is refused a new ticket: a holder of the password gets at most 25
-  // wrong codes an hour.
+  // on every outstanding ticket of that kind: a holder of the password gets
+  // at most 25 wrong codes an hour at sign-in, and wrong codes on email reset
+  // tickets never spend the sign-in's. Tickets are issued whatever it holds.
   loginAccount: Object.freeze({ id: "login-account", limit: 25, windowSeconds: 3_600 }),
+  // The same count per caller address, when the host supplies one: one
+  // address can spend at most 5 of an account's 25 an hour (one ticket's
+  // worth), so whoever holds the password cannot, from one address, keep the
+  // owner's right code on a fresh ticket from being checked.
+  loginClient: Object.freeze({ id: "login-account-client", limit: 5, windowSeconds: 3_600 }),
 });
 
 function requireRule(name: string): RateLimitRule {
@@ -439,7 +445,7 @@ export function createIdentityService(
   /**
    * Reads a bucket without counting: refuses while its window holds `limit`
    * or more. For a rule counted by something other than the call it guards
-   * (`login-account` counts second-factor codes and also guards sign-ins).
+   * (the email verification wrong-code budgets also guard starts).
    */
   const checkRateLimit = async (
     rule: RateLimitRule,
@@ -845,6 +851,7 @@ export function createIdentityService(
   };
 
   const loginAccountRule = requireRule("loginAccount");
+  const loginClientRule = requireRule("loginClient");
   const accountFailuresRule = requireRule("emailVerificationAccountFailures");
   const recipientFailuresRule = requireRule("emailVerificationRecipientFailures");
   const codeFormat = resolved.emailVerificationCodeFormat ?? "symbols8";
@@ -853,11 +860,35 @@ export function createIdentityService(
     config: resolved,
     p,
     sessionClientColumns,
-    checkAccountLimit: (accountId, context) => checkRateLimit(loginAccountRule, [accountId], context),
-    reserveAccountGuess: (accountId, context) =>
-      reserveRateLimitUnit(loginAccountRule, [accountId], context),
-    releaseAccountGuess: (accountId, windowKey) =>
-      releaseRateLimitUnit(loginAccountRule, [accountId], windowKey),
+    async reserveGuess(accountId, purpose, context) {
+      // A login keeps the account-only key of earlier releases, so its count
+      // carries across an upgrade and `deleteAccount` still clears it.
+      const account = purpose === "login" ? [accountId] : [accountId, purpose];
+      const ipHash = sanitizeContextHash(context?.ipHash);
+      // Without a host-supplied address hash every caller would share one bucket.
+      const client = ipHash === null ? null : [...account, ipHash];
+      const clientWindow = client === null ? null : await reserveRateLimitUnit(loginClientRule, client, context);
+      const releaseClient = async (): Promise<void> => {
+        if (client !== null && clientWindow !== null) {
+          await releaseRateLimitUnit(loginClientRule, client, clientWindow);
+        }
+      };
+      let accountWindow: string;
+      try {
+        accountWindow = await reserveRateLimitUnit(loginAccountRule, account, context);
+      } catch (error) {
+        // Refused before any comparison: only a wrong code stays counted.
+        await releaseClient();
+        throw error;
+      }
+      return async () => {
+        await releaseRateLimitUnit(loginAccountRule, account, accountWindow);
+        await releaseClient();
+      };
+    },
+    // Called only after construction, once `accountChanges` exists.
+    notify: (action, accountId, occurredAt, context, extra) =>
+      accountChanges.notify(action, accountId, occurredAt, context, extra),
   });
 
   const recipientRule = requireRule("accountResetRecipient");
