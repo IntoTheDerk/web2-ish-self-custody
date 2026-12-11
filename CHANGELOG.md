@@ -5,7 +5,7 @@ published to npm, and consumers pin a reviewed commit SHA (see the
 [README](README.md#install)). Entries are drawn from the annotated tag messages
 and the commit history.
 
-## Unreleased
+## v0.21.0-alpha.0 — 2026-12-10 (alpha pre-release)
 
 - **Email verification budgets (KA2-056).** The daily wrong-code budget
   `email-verification-account-failures` is now per username and recipient
@@ -37,7 +37,7 @@ and the commit history.
   `createOprfServer(...).evaluate` refuse the identity element (32 zero bytes)
   with `invalid-salt`, as RFC 9497 requires. Honest exchanges never produce it.
 
-## v0.20.0-alpha.0 (unreleased)
+## v0.20.0-alpha.0 — 2026-12-04 (alpha pre-release)
 
 **Breaking change.** Account sign-in, recovery and registered Kalvora wallets use padded Falcon-1024 exclusively. Account public keys are 1,793 bytes and signatures are 1,280 bytes. New account and recovery derivations use distinct 1024 profile and domain identifiers.
 

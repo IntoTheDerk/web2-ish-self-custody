@@ -1,6 +1,6 @@
 {
   "name": "web2-ish-self-custody",
-  "version": "0.20.0-alpha.0",
+  "version": "0.21.0-alpha.0",
   "description": "Falcon account sign-in, account recovery and registered Kalvora wallet custody.",
   "repository": {
     "type": "git",
