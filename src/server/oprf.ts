@@ -82,6 +82,10 @@ export function createOprfServer(config: OprfServerConfig): OprfServer {
       if (!(blinded instanceof Uint8Array) || blinded.byteLength !== OPRF_ELEMENT_BYTES) {
         throw new DerivationError("The blinded element must be exactly 32 bytes.", "invalid-salt");
       }
+      // The identity (RFC 9497 section 2.1) evaluates to itself under any key.
+      if (blinded.every((byte) => byte === 0)) {
+        throw new DerivationError("The blinded element is not valid.", "invalid-salt");
+      }
       const seed = hmac(
         sha256,
         masterKey,

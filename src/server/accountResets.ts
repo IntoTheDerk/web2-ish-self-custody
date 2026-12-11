@@ -624,7 +624,11 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
 
       // With the `secondFactor` option: the account, and whether it needs the
       // factor, are read first, so the statement below can insert a ticket
-      // bound to the new key in place of the session. The host's `required`
+      // bound to the new key in place of the session. The emailed code proves
+      // only the mailbox, so for such an account the statement then replaces
+      // nothing: no key, no session, no other reset; the statement that
+      // consumes the ticket does all three once the factor passed
+      // (`secondFactor.ts`). The host's `required`
       // runs before the code is checked, so it must answer from the account
       // alone and change nothing, and it runs only for a caller who names a
       // live email reset of this username: the real `resetId` reaches only
@@ -649,13 +653,16 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
           ),
         );
         if (owner !== null && (await deps.secondFactor.required(textColumn(owner, "id"), "email-reset", context))) {
-          pendingTicket = await deps.secondFactor.prepareTicket(textColumn(owner, "id"), challenge.id, context, false);
+          pendingTicket = deps.secondFactor.prepareTicket(challenge.id);
         }
       }
 
       // The code decision, attempt count and successful completion share one
       // SQL statement. Its account lock orders them with new starts; no caller
       // can observe a fifth attempt before a valid completion is committed.
+      // `deferred`: the key, the sessions and the other resets wait for the factor.
+      const deferred = pendingTicket !== null;
+      const waits = deferred ? "AND false" : "";
       const codeHash = hashAccountResetCode(serviceProfileId, resetId, reduceCode(input.code));
       const sessionTokenValue = generateSessionToken();
       const client = deps.sessionClientColumns(context);
@@ -737,7 +744,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
                          fingerprint = $8::text,
                         sign_in_key_bound_at = (SELECT at FROM clock)
                     FROM ok
-                   WHERE w.id = ok.wallet_id
+                   WHERE w.id = ok.wallet_id ${waits}
                    RETURNING ${bare("w", WALLET_COLUMNS)}
                 ),
                 completed AS (
@@ -750,7 +757,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
                    WHERE r.account_id = ok.account_id
                      AND r.id <> ok.reset_id
                      AND r.completed_at IS NULL
-                     AND r.aborted_at IS NULL
+                     AND r.aborted_at IS NULL ${waits}
                    RETURNING r.id
                 ),
                 targets AS (
@@ -760,7 +767,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
                      AND s.revoked_at IS NULL
                      AND s.expires_at > (SELECT at FROM clock)
                      AND (SELECT count(*) FROM completed) = 1
-                     AND (SELECT count(*) FROM closed_resets) >= 0
+                     AND (SELECT count(*) FROM closed_resets) >= 0 ${waits}
                    ORDER BY s.id
                      FOR NO KEY UPDATE OF s
                 ),
@@ -796,11 +803,11 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
                            'method', 'email',
                            'revokedSessions', (SELECT count(*) FROM revoked),
                            'closedResets', (SELECT count(*) FROM closed_resets),
-                           '${pendingTicket === null ? "sessionId" : "secondFactorTicketId"}', new_session.id
+                           'sessionId', new_session.id
                          ),
                          (SELECT at FROM clock)
                     FROM ok, new_session
-                   WHERE (SELECT count(*) FROM completed) = 1
+                   WHERE (SELECT count(*) FROM completed) = 1 ${waits}
                   RETURNING 1
                 )
            SELECT clock.at AS occurred_at,
@@ -813,7 +820,7 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
              FROM clock
              LEFT JOIN attempted t ON true
              LEFT JOIN acct a ON a.id = t.account_id
-             LEFT JOIN rotated r ON true
+             LEFT JOIN ${deferred ? `${p}_account_wallets r ON r.id = (SELECT wallet_id FROM ok)` : "rotated r ON true"}
              LEFT JOIN new_session n ON true
              LEFT JOIN revoked v ON true
             ORDER BY v.id`,
@@ -868,10 +875,8 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
           .map((row) => optionalTextColumn(row, "revoked_id"))
           .filter((id): id is string => id !== null),
       );
-      await notify("account.email-reset", account.id, instantColumn(first, "occurred_at"), context, {
-        revokedSessions: revokedSessionIds.length,
-      });
       if (pendingTicket !== null) {
+        // Nothing was replaced yet: `wallets` holds the key still enrolled.
         return Object.freeze({
           account,
           wallets: Object.freeze([wallet]),
@@ -881,6 +886,9 @@ export function accountResetOperations(deps: AccountChangeDependencies): Account
           expiresAt: instantColumn(first, "session_expires_at"),
         });
       }
+      await notify("account.email-reset", account.id, instantColumn(first, "occurred_at"), context, {
+        revokedSessions: revokedSessionIds.length,
+      });
       return Object.freeze({
         account,
         wallets: Object.freeze([wallet]),

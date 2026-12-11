@@ -131,10 +131,8 @@ export interface IdentityService<SecondFactor extends boolean = false, Curve ext
    * Verifies a login challenge signature and opens a session. With the
    * `secondFactor` option, when `required` answers true for the account, it
    * opens none: it answers `{ account, secondFactor: "totp", ticket,
-   * expiresAt }` and the session waits for `completeSecondFactor`. A
-   * sign-in that needs the factor is refused (`rate-limited`, rule
-   * `login-account`) while the account has 25 wrong second-factor codes in
-   * its current hour.
+   * expiresAt }` and the session waits for `completeSecondFactor`. The
+   * ticket is issued whatever the second-factor budgets hold.
    */
   login(
     input: LoginInput,
@@ -147,16 +145,21 @@ export interface IdentityService<SecondFactor extends boolean = false, Curve ext
    * `code` to the host's `verify`, and on `"ok"` issues the session the
    * ticket's step would have issued, in the statement that consumes the
    * ticket, while the account is active and the ticket's key still enrolled.
+   * For an email reset that waited for the factor, the same statement first
+   * replaces the key, revokes every session and closes the account's other
+   * resets (audited `account.email-reset`), while the account's one key is
+   * the one it held when the ticket was issued and recovery by email is on.
    * Audits `session.second-factor-ok { purpose, sessionId }` (and, for a
    * login, `account.login`) or `session.second-factor-failed { purpose,
    * reason, attempts, exhausted }`. Errors: `second-factor-invalid` (wrong
    * code, `details.attemptsRemaining`), `second-factor-locked` (the
    * verifier's `"locked"`), `second-factor-ticket-invalid` (unknown, used,
    * expired or exhausted ticket, or the account or its key changed), and
-   * `rate-limited` (rule `login-account`): every code counts against the
-   * account's 25 an hour before `verify` runs and is given back on `"ok"` or
-   * `"locked"`, so a full bucket refuses every ticket of the account. The
-   * fifth wrong code kills the ticket.
+   * `rate-limited` (rule `login-account`, 25 an hour per account and ticket
+   * purpose, or `login-account-client`, 5 an hour per account, purpose and
+   * caller address): every code counts against both before `verify` runs and
+   * is given back on `"ok"` or `"locked"`. The fifth wrong code kills the
+   * ticket.
    */
   completeSecondFactor(
     input: SecondFactorCompletionInput,
@@ -167,7 +170,8 @@ export interface IdentityService<SecondFactor extends boolean = false, Curve ext
    * Server-only: permanently deletes the account and everything this service
    * stores for it, in one statement: its enrolled keys, sessions, recovery
    * keys and tokens, resets, second-factor tickets, the challenges and email
-   * verifications of its username, and its `login-account` rate-limit row.
+   * verifications of its username, and its sign-in `login-account` rate-limit
+   * row.
    * Its audit rows are kept, detached from the account (`account_id` NULL,
    * `deleted_account_id` set), or pruned now when `auditRetentionDays` would
    * prune them, and an `account.deleted` row records the deletion with the
@@ -448,8 +452,11 @@ export interface IdentityService<SecondFactor extends boolean = false, Curve ext
    * every session and issues a new one. Every failure an unauthenticated
    * caller can cause is one `invalid-signature`; a code that verified but
    * names the current key is `key-unchanged`. With the `secondFactor` option
-   * and an account that needs it, the same statement issues a second-factor
-   * ticket (bound to the new key) instead of the session.
+   * and an account that needs it, the statement only marks the reset
+   * completed and issues a second-factor ticket bound to the new key: the
+   * key stays, no session is revoked and no other reset closed
+   * (`wallets` is the key still enrolled, `revokedSessionIds` empty) until
+   * `completeSecondFactor` accepts the code and does all of it.
    */
   completeAccountReset(
     input: AccountResetCompletionInput,
