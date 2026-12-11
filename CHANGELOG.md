@@ -5,6 +5,38 @@ published to npm, and consumers pin a reviewed commit SHA (see the
 [README](README.md#install)). Entries are drawn from the annotated tag messages
 and the commit history.
 
+## v0.21.0-alpha.0 — 2026-12-10 (alpha pre-release)
+
+- **Email verification budgets (KA2-056).** The daily wrong-code budget
+  `email-verification-account-failures` is now per username and recipient
+  address, not per username alone, and a start expires only the username's
+  open codes at the same address. Wrong codes on codes mailed to another
+  inbox, or a start for another inbox, no longer keep a username from
+  verifying its own address. Rows of the old username-only bucket stop being
+  read and are pruned as usual.
+- **Second-factor budgets (KA2-057, KA2-420).** Sign-ins, email resets and
+  recoveries that need the factor get their ticket whatever the budgets hold:
+  the wrong-code budget no longer gates issuance. `login-account` (25 wrong
+  codes an hour) is now counted per account and ticket purpose (the login's
+  keeps its earlier key), and a new `login-account-client` rule allows 5 of
+  them per account, purpose and hashed caller IP. A password holder still gets
+  at most 25 wrong guesses an hour at sign-in, but from one address can no
+  longer keep the owner's right code on a fresh ticket from being checked, and
+  codes on email reset tickets no longer spend the sign-in's.
+- **Email resets wait for the factor (KA2-420).** For an account that needs
+  the factor, `completeAccountReset` no longer replaces the key, revokes
+  sessions or closes other resets: it spends the emailed code and returns the
+  ticket, with `wallets` holding the key still enrolled and
+  `revokedSessionIds` empty. `completeSecondFactor` applies all three, audited
+  `account.email-reset` and reported to `onSecurityEvent`, in the statement
+  that accepts the code, while the account's key is unchanged since the ticket
+  and recovery by email is still on. An email reset ticket issued by an
+  earlier release (its key already replaced) is redeemed as before. No
+  migration.
+- **OPRF identity element (KA2-213).** `startOprfSalt(...).finish` and
+  `createOprfServer(...).evaluate` refuse the identity element (32 zero bytes)
+  with `invalid-salt`, as RFC 9497 requires. Honest exchanges never produce it.
+
 ## v0.20.0-alpha.0 — 2026-12-04 (alpha pre-release)
 
 **Breaking change.** Account sign-in, recovery and registered Kalvora wallets use padded Falcon-1024 exclusively. Account public keys are 1,793 bytes and signatures are 1,280 bytes. New account and recovery derivations use distinct 1024 profile and domain identifiers.

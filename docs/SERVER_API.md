@@ -374,8 +374,7 @@ that needs it, it returns `200` with `{ "secondFactor": "totp", "ticket": "…",
 sends the ticket with the code to `POST /sessions/second-factor`.
 
 Errors: `challenge-not-found` (404), `challenge-expired` (410),
-`challenge-consumed` (409), `rate-limited` (429, also rule `login-account`
-with the factor), and the collapsed authentication failure described in
+`challenge-consumed` (409), `rate-limited` (429), and the collapsed authentication failure described in
 [anti-enumeration](#anti-enumeration).
 
 ### `POST /sessions/second-factor`
@@ -389,7 +388,9 @@ Public, and mounted only on a service configured with `secondFactor`
 
 Returns `200` with `{ "account": …, "session": … }` (and `token` in bearer
 mode) and the session cookie, as `POST /sessions` does. The session's client
-label and hashes are the ones the login request supplied.
+label and hashes are the ones the login request supplied. For an account
+recovery by email that waited for the code, this is the request that replaces
+the key and revokes the account's other sessions.
 
 Errors: `second-factor-invalid` (401, a wrong code; the ticket has attempts
 left), `second-factor-locked` (423, the host's verifier refused),
@@ -601,10 +602,14 @@ answers only after the provider accepted it. Without that option the route
 still mints and stores a code that nobody receives, which only suits a host
 that calls `service.startEmailVerification(...)` and delivers the code itself.
 
+A start expires the username's open codes sent to the same address; codes the
+username has open at other addresses stay valid.
+
 Errors: `invalid-username`, `invalid-email` (400); `rate-limited` (429,
-including while the username or the address has spent its daily wrong-code
-budget); `email-delivery-failed` (502) when the provider refused or could not be
-reached. The stored code is left to expire, and a retry mints a fresh one.
+including while the username at that address, or the address, has spent its
+daily wrong-code budget); `email-delivery-failed` (502) when the provider
+refused or could not be reached. The stored code is left to expire, and a
+retry mints a fresh one.
 
 ### Email delivery
 
@@ -710,10 +715,10 @@ another that happened to draw the same characters — and compared in constant
 time.
 
 Every comparison counts against two daily wrong-code budgets, the username's
-and the recipient address's (20 each per 24 hours, see [Rate
-limits](#rate-limits)), and a match gives both units back. Past either budget
-every confirmation for it, the right code included, is refused, and so is a new
-start.
+at the recipient address and the recipient address's (20 each per 24 hours,
+see [Rate limits](#rate-limits)), and a match gives both units back. Past
+either budget every confirmation for it, the right code included, is refused,
+and so is a new start.
 
 Errors: `email-verification-failed` (400), also returned once the attempt budget
 is spent; `email-verification-expired` (410); `rate-limited` (429, also rules
@@ -1017,14 +1022,16 @@ const result = await service.deleteAccount(accountId, { revokeLiveSessions: true
 - **One statement.** It deletes the account row, its enrolled keys
   (`<p>_account_wallets`, with any vault), its sessions, recovery keys and
   recovery tokens, account resets and second-factor tickets, the challenges and
-  email verifications stored under its username, and its `login-account`
-  rate-limit row. Other rate-limit rows stay until `pruneExpired` removes them,
+  email verifications stored under its username, and its sign-in
+  `login-account` rate-limit row (the second-factor rows of its email reset
+  and recovery tickets, and those keyed with a caller's IP hash, are pruned
+  as below). Other rate-limit rows stay until `pruneExpired` removes them,
   a day after their last use: those keyed with a caller's IP hash, three
   keyed by the account's email address alone or with its username
   (`email-verification`, `email-verification-recipient`,
   `account-reset-recipient`), and the two daily wrong-code budgets, keyed by
-  the username (`email-verification-account-failures`) and by the address
-  (`email-verification-recipient-failures`). These are unsalted SHA-256
+  the username with an address (`email-verification-account-failures`) and by
+  the address (`email-verification-recipient-failures`). These are unsalted SHA-256
   digests, so whoever knows the address or the username can tell for that day
   that it was counted. Deleting the recipient caps would let a caller reset a
   mail-flood cap by deleting and re-registering, and deleting a wrong-code
@@ -1076,33 +1083,46 @@ issue a session after a password proof asks the host first:
 | step | `context.purpose` | the ticket is bound to |
 | --- | --- | --- |
 | `login` (`POST /sessions`) | `login` | the key that signed the login challenge |
-| `completeAccountReset` | `email-reset` | the new key it enrolled |
+| `completeAccountReset` | `email-reset` | the new key it will enrol once the factor passes |
 | `completeRecovery` | `recovery` | the new key it enrolled |
 
 When `required` answers anything but `false` (a throw refuses the step), the
 step issues no session. In the statement that would have inserted the
 session it inserts a ticket instead, and it answers `{ secondFactor:
-"totp", ticket, expiresAt }` in place of `session` (a reset or recovery still
+"totp", ticket, expiresAt }` in place of `session`. A recovery still
 replaces the key, revokes the sessions and closes the resets as before; only
-its new session waits). `completeSecondFactor({ ticket, code })` (routed as
+its new session waits. An account recovery by email, which proves only the
+mailbox, replaces nothing yet: its statement spends the emailed code and
+stores the ticket with the new key, the old key keeps signing in, and no
+session is revoked and no other reset closed until the factor passes (its
+result's `wallets` is the key still enrolled and `revokedSessionIds` is
+empty). `completeSecondFactor({ ticket, code })` (routed as
 `POST /sessions/second-factor`) then:
 
 1. reserves one of the ticket's five attempts in a single-row `UPDATE`, so
    parallel guesses cannot share one, or refuses an unknown, used, expired or
    exhausted ticket (`second-factor-ticket-invalid`) without calling the host;
-2. counts the code against the account's `login-account` rate limit (25 an
-   hour, keyed by the account alone, whatever the ticket, its purpose or the
-   caller's address), refusing with `rate-limited` past it, then calls
+2. counts the code against two rate limits: `login-account`, 25 an hour per
+   account and ticket purpose (login, email reset, recovery), whatever the
+   ticket or the caller's address, and `login-account-client`, 5 an hour per
+   account, purpose and hashed caller IP (only when the host supplies one),
+   refusing with `rate-limited` past either, then calls
    `verify(accountId, ticketId, code)`; `ticketId` is the ticket row's id,
-   never its secret. An `"ok"` or `"locked"` verdict gives the unit back, so
-   only wrong codes and verifier failures stay counted. A full bucket refuses
-   every outstanding ticket of the account, and a login or recovery that
-   needs the factor checks it before it issues a ticket;
+   never its secret. An `"ok"` or `"locked"` verdict gives both units back,
+   so only wrong codes and verifier failures stay counted. A full bucket
+   refuses every submission it covers; tickets are issued whatever the
+   buckets hold;
 3. on `"ok"`, issues the session in the statement that consumes the ticket,
    while the account is active and the ticket's key still enrolled; that
    statement also advances the reset generation and aborts a pending signed-in
-   reset, as a login does. Audit: `session.second-factor-ok { purpose,
-   sessionId }`, plus `account.login { …, secondFactor: true }` for a login;
+   reset, as a login does. For an email reset that waited for the factor it
+   first replaces the key with the ticket's (only while the account's one key
+   was bound before the ticket was issued and recovery by email is still on,
+   else `second-factor-ticket-invalid`), revokes every session and closes
+   every other open reset, audited `account.email-reset { method, revokedSessions,
+   closedResets, sessionId }` and reported to `onSecurityEvent`. Audit:
+   `session.second-factor-ok { purpose, sessionId }`, plus
+   `account.login { …, secondFactor: true }` for a login;
 4. on `"invalid"` (or any value but `"ok"` and `"locked"`), audits
    `session.second-factor-failed { purpose, reason, attempts, exhausted }`
    and answers `second-factor-invalid` with `details.attemptsRemaining`; the
@@ -1197,7 +1217,7 @@ session can start one during its first 11 days.
 | `accountResetStatus(token, context?)` | — | `{ settings: { emailReset, signedInReset }, emailVerified, pendingSignedInReset }`. The pending reset is `{ id, createdAt, availableAt, expiresAt, initiatedByCaller, codeUsable }`, or `null` when none is live, its session is gone, or the signed-in reset setting is off. A host shows every other session a banner with **Abort** from it. |
 | `startAccountReset({ username }, context?)` | — | [below](#account-recovery-by-email). Returns `{ resetId, expiresAt, delivery }`. |
 | `cancelUndeliveredAccountReset({ resetId, code }, context?)` | issued id and code, host only | After a failed mail send, closes only that live email challenge under the account lock. Returns `{ cancelled }`; missing, wrong, expired, completed or already closed resets return `false`. The mail attempt still counts toward recipient quota. |
-| `completeAccountReset({ username, resetId, code, challengeId, newKey, subjectSignature }, context?)` | `newKey` only, action `email-reset`, authorizer `email:<resetId>` | one statement: replaces the enrolled key, marks the reset completed, closes the account's other live resets, revokes **every** session and issues a new one, audits `account.email-reset { method: "email", revokedSessions, closedResets, sessionId }`. Returns `{ account, wallets, session, revokedSessionIds }`. |
+| `completeAccountReset({ username, resetId, code, challengeId, newKey, subjectSignature }, context?)` | `newKey` only, action `email-reset`, authorizer `email:<resetId>` | one statement: replaces the enrolled key, marks the reset completed, closes the account's other live resets, revokes **every** session and issues a new one, audits `account.email-reset { method: "email", revokedSessions, closedResets, sessionId }`. Returns `{ account, wallets, session, revokedSessionIds }`. With the [second sign-in factor](#second-sign-in-factor-opt-in) and an account that needs it, it only marks the reset completed and stores a ticket: it returns `{ account, wallets, revokedSessionIds: [], secondFactor, ticket, expiresAt }` with the key still enrolled, and `completeSecondFactor` does the rest once the code passes. |
 | `startSignedInReset(token, context?)` | — | [below](#the-signed-in-reset). Returns `{ reset, delivery }`. |
 | `abortSignedInReset(token, context?)` | — | aborts the account's pending signed-in reset, from any of its sessions, audits `account.signed-in-reset.abort { abortedBy: "session", sessionId }`. Returns `{ aborted }`. |
 | `completeSignedInReset(token, { challengeId, resetId, newKey, subjectSignature, code? }, context?)` | `newKey` only, action `signed-in-reset`, authorizer `session-reset:<resetId>` | one statement, from the initiating session only: replaces the enrolled key, marks the reset completed, closes the account's other live resets, revokes every **other** session (the caller's stays), audits `account.signed-in-reset { method: "wait" or "email-code", revokedSessions, closedResets, sessionId }`. Returns `{ wallets, revokedSessionIds }`. |
@@ -1776,7 +1796,8 @@ concurrent runners. Migration 9 adds its two columns with
 `id uuid` (PK; the `ticketId` passed to `verify`), `account_id` (FK, cascade),
 `ticket_hash` (64 lowercase hex, UNIQUE), `challenge_id` (UNIQUE; no foreign
 key, since `pruneExpired` deletes challenges first), `public_key` (the bound
-enrolled key), `purpose` (`login`, `email-reset` or `recovery`), `attempts`
+enrolled key; for an email reset, the new key, enrolled when the ticket is
+redeemed unless an earlier release enrolled it already), `purpose` (`login`, `email-reset` or `recovery`), `attempts`
 (0 to 5), `ip_hash`, `user_agent_hash`, `client_label` (what the session will
 store, under the same rules as `<p>_sessions`), `created_at`, `expires_at`
 (after `created_at`), `consumed_at`. Indexes on `(account_id)` and
@@ -2080,14 +2101,22 @@ per day) and per hashed IP (20 per hour), and by a recipient bound of its own
 ([reset rate limits](#reset-rate-limits)).
 
 With the [second sign-in factor](#second-sign-in-factor-opt-in), each ticket
-allows 5 codes, and `login-account` counts, per account whatever the ticket or
-the IP, every code submitted to the factor, giving the unit back on `"ok"` or
-`"locked"`. At 25 wrong codes in an hour every submission on every outstanding
-ticket of the account is refused (`rate-limited`, rule `login-account`), as is
-a login or recovery that needs the factor, so a holder of the password gets at
-most 25 wrong guesses at the factor per hour, however many tickets it starts
-or abandons. It locks the owner out for that hour too; the host's own
-`"locked"` can be stricter.
+allows 5 codes, and every code submitted to the factor is counted twice,
+giving both units back on `"ok"` or `"locked"`: `login-account`, per account
+and ticket purpose whatever the ticket or the IP, and `login-account-client`,
+per account, purpose and hashed IP. At 25 wrong codes in an hour every
+submission on every outstanding ticket of that purpose is refused
+(`rate-limited`, rule `login-account`), and at 5 from one IP every submission
+from it (rule `login-account-client`). Tickets are issued whatever the buckets
+hold. So a holder of the password gets at most 25 wrong guesses at the
+factor per hour (600 a day), however many tickets it starts or abandons or
+addresses it uses, and from one address it can spend only 5 of them: the
+owner's right code on a fresh ticket from another address is still checked.
+Keeping the owner out for the hour now takes wrong codes from at least five
+addresses every hour; no account-wide bound can tell those apart from the
+owner's own. Codes on email reset and recovery tickets have budgets of their
+own, so a holder of the mailbox alone never spends the sign-in's. The host's
+own `"locked"` can be stricter.
 
 Starting an email verification is bounded three ways, each per hour: 5 per
 normalized username and address pair, 8 per recipient address whatever the
@@ -2107,27 +2136,32 @@ enrolled key, so it is 16 symbols (80 bits) instead
 
 Wrong codes are also bounded per day, in both formats, by two rules counted
 only by confirmation: `email-verification-account-failures`, 20 per 24 hours
-per normalized username, and `email-verification-recipient-failures`, 20 per
+per normalized username and recipient address, and
+`email-verification-recipient-failures`, 20 per
 24 hours per recipient address, each across every verification and caller.
 Each comparison reserves a unit in both before the digests are compared and a
 match gives them back, so only wrong codes stay counted and a burst of parallel
 guesses cannot overshoot. A full bucket refuses every confirmation and every
-new start for its username or address (`rate-limited`) until its window
-passes; the starts only read the buckets. The address bucket exists because a
-verification may precede registration, so its username is the caller's to
+new start for its username at that address, or for its address
+(`rate-limited`), until its window passes; the starts only read the buckets.
+The username's budget is per address because a start may name any address:
+wrong codes on codes mailed to a stranger's own inbox must not keep the
+username from verifying its owner's address. The address bucket exists because
+a verification may precede registration, so its username is the caller's to
 choose: per username alone, rotating usernames at one address would allow 8
 starts an hour × 5 attempts, 960 guesses a day.
 
 With `emailVerificationCodeFormat: "digits6"` a code is 6 digits, about 20
 bits, and these budgets are what keep it unguessable online: at most 5 guesses
-in 10^6 against one code (5 × 10^-6), and at most 20 wrong guesses a day per
-username and per address, so a guesser's chance of confirming an address it
-does not read is at most about 20 / 10^6 = 2 × 10^-5 a day per target. The
-budgets need no credential to spend, so whoever spends one also denies email
-verification to that username or address for the day. That adds little:
-whoever can name an address could already deny it by spending its 8 starts
-every hour, and whoever can name a username by superseding its open code with
-a new start. A database read yields any
+in 10^6 against one code (5 × 10^-6), and at most 20 wrong guesses a day at
+any one address, so a guesser's chance of confirming an address it does not
+read is at most about 20 / 10^6 = 2 × 10^-5 a day per target. The budgets need
+no credential to spend, so whoever spends one also denies email verification
+to that address for the day. That adds little: whoever can name an address
+could already deny it by spending its 8 starts every hour, and both mail that
+address. Spending a username's budget at another address, or starting a code
+for the username at another address, leaves the username's codes at its own
+address alone. A database read yields any
 `digits6` code from its digest at once (10^6 SHA-256 evaluations), as it
 yields a `symbols8` code within minutes: either confirms only that an address
 received mail, and never replaces a key.

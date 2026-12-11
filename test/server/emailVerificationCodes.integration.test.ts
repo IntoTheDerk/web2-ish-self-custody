@@ -18,9 +18,10 @@ declare const process: { readonly env: Readonly<Record<string, string | undefine
 
 /**
  * Email verification codes over real PostgreSQL: the `digits6` format, the
- * normalization confirm applies to each format, and the per-username daily
- * wrong-code budget (`email-verification-account-failures`, 20 per 24 hours)
- * that applies to both. Gated on W2SC_TEST_DATABASE_URL like the other
+ * normalization confirm applies to each format, and the daily wrong-code
+ * budgets per username and address (`email-verification-account-failures`)
+ * and per address (`email-verification-recipient-failures`), 20 per 24 hours
+ * each, that apply to both. Gated on W2SC_TEST_DATABASE_URL like the other
  * server suites.
  */
 const url = process.env["W2SC_TEST_DATABASE_URL"];
@@ -113,8 +114,8 @@ async function bucketCount(ruleId: string, subject: string): Promise<number | nu
   return row === undefined ? null : Number(row["count"]);
 }
 
-const budgetCount = (usernameNormalized: string): Promise<number | null> =>
-  bucketCount("email-verification-account-failures", usernameNormalized);
+const budgetCount = (usernameNormalized: string, email: string): Promise<number | null> =>
+  bucketCount("email-verification-account-failures", `${usernameNormalized}\n${email}`);
 const recipientBudgetCount = (email: string): Promise<number | null> =>
   bucketCount("email-verification-recipient-failures", email);
 
@@ -159,7 +160,7 @@ describe.skipIf(!url)("email verification codes on PostgreSQL", () => {
         expect(confirmed.usernameNormalized).toBe(name);
       }
       // Each success gave its budget unit back.
-      expect(await budgetCount(name)).toBe(0);
+      expect(await budgetCount(name, email)).toBe(0);
       expect(await recipientBudgetCount(email)).toBe(0);
     });
 
@@ -178,10 +179,10 @@ describe.skipIf(!url)("email verification codes on PostgreSQL", () => {
         () => digits.confirmEmailVerification(started.verificationId, started.code.slice(1), ctx()),
         "email-verification-failed",
       );
-      expect(await budgetCount(name)).toBe(3);
+      expect(await budgetCount(name, started.email)).toBe(3);
       // Still the right code works within the attempt bound.
       await digits.confirmEmailVerification(started.verificationId, started.code, ctx());
-      expect(await budgetCount(name)).toBe(3);
+      expect(await budgetCount(name, started.email)).toBe(3);
     });
 
     it("keeps the per-verification attempt bound", async () => {
@@ -246,7 +247,7 @@ describe.skipIf(!url)("email verification codes on PostgreSQL", () => {
           "email-verification-failed",
         );
       }
-      expect(await budgetCount(name)).toBe(20);
+      expect(await budgetCount(name, email)).toBe(20);
 
       const confirmRefused = await expectCode(
         () => s.confirmEmailVerification(started.verificationId, started.code, ctx()),
@@ -255,7 +256,7 @@ describe.skipIf(!url)("email verification codes on PostgreSQL", () => {
       expect(confirmRefused.details).toMatchObject({ rule: "email-verification-account-failures" });
 
       const startRefused = await expectCode(
-        () => s.startEmailVerification({ username: name, email: mailbox("other") }, ctx()),
+        () => s.startEmailVerification({ username: name, email }, ctx()),
         "rate-limited",
       );
       expect(startRefused.details).toMatchObject({ rule: "email-verification-account-failures" });
@@ -296,7 +297,7 @@ describe.skipIf(!url)("email verification codes on PostgreSQL", () => {
         );
       }
       await s.confirmEmailVerification(next9.verificationId, next9.code, ctx());
-      expect(await budgetCount(name)).toBe(19);
+      expect(await budgetCount(name, email)).toBe(19);
 
       // One more wrong code fills it; the start after it is refused.
       const last = await s.startEmailVerification({ username: name, email }, ctx());
@@ -354,11 +355,54 @@ describe.skipIf(!url)("email verification codes on PostgreSQL", () => {
         );
         expect(refused.details).toMatchObject({ rule: "email-verification-recipient-failures" });
       }
-      expect(await budgetCount(victim)).toBe(0);
+      expect(await budgetCount(victim, email)).toBe(0);
 
       // The username can still verify another address.
       const elsewhere = await s.startEmailVerification({ username: victim, email: mailbox("elsewhere") }, ctx());
       await s.confirmEmailVerification(elsewhere.verificationId, elsewhere.code, ctx());
+    });
+
+    it("KA2-056: wrong codes sent to another address never keep a username from verifying its own", async () => {
+      const s = service();
+      const victim = username(`owner-${format}`);
+      // As in a host whose login names are email addresses.
+      const own = victim;
+      // The owner's code is out when the stranger starts naming the owner's username.
+      const pending = await s.startEmailVerification({ username: victim, email: own }, ctx());
+      const strangerMailbox = mailbox("stranger");
+      for (let round = 0; round < 4; round += 1) {
+        const started = await s.startEmailVerification({ username: victim, email: strangerMailbox }, ctx());
+        for (let index = 0; index < 5; index += 1) {
+          await expectCode(
+            () => s.confirmEmailVerification(started.verificationId, wrongCode(started.code, format), ctx()),
+            "email-verification-failed",
+          );
+        }
+      }
+      expect(await budgetCount(victim, strangerMailbox)).toBe(20);
+      expect(await budgetCount(victim, own)).toBeNull();
+      // The stranger's starts did not void the owner's code, and the owner may start again.
+      await s.confirmEmailVerification(pending.verificationId, pending.code, ctx());
+      const again = await s.startEmailVerification({ username: victim, email: own }, ctx());
+      await s.confirmEmailVerification(again.verificationId, again.code, ctx());
+      // The stranger's own pair stays spent.
+      await expectCode(
+        () => s.startEmailVerification({ username: victim, email: strangerMailbox }, ctx()),
+        "rate-limited",
+      );
+    });
+
+    it("a new start supersedes only the codes sent to the same address", async () => {
+      const s = service();
+      const name = username(`supersede-${format}`);
+      const email = mailbox("supersede");
+      const older = await s.startEmailVerification({ username: name, email }, ctx());
+      const newer = await s.startEmailVerification({ username: name, email }, ctx());
+      await expectCode(
+        () => s.confirmEmailVerification(older.verificationId, older.code, ctx()),
+        "email-verification-expired",
+      );
+      await s.confirmEmailVerification(newer.verificationId, newer.code, ctx());
     });
 
     it("never lets more than 20 wrong codes through a concurrent burst", async () => {
@@ -383,7 +427,8 @@ describe.skipIf(!url)("email verification codes on PostgreSQL", () => {
     it("does not count an expired, unknown or exhausted verification", async () => {
       const s = service();
       const name = username(`dead-${format}`);
-      const started = await s.startEmailVerification({ username: name, email: mailbox("dead") }, ctx());
+      const email = mailbox("dead");
+      const started = await s.startEmailVerification({ username: name, email }, ctx());
       const after = { now: new Date(Date.now() + 3_600_000) };
       await expectCode(
         () => s.confirmEmailVerification(started.verificationId, wrongCode(started.code, format), ctx(after)),
@@ -393,7 +438,7 @@ describe.skipIf(!url)("email verification codes on PostgreSQL", () => {
         () => s.confirmEmailVerification(crypto.randomUUID(), wrongCode(started.code, format), ctx()),
         "email-verification-failed",
       );
-      expect(await budgetCount(name)).toBeNull();
+      expect(await budgetCount(name, email)).toBeNull();
     });
   });
 });

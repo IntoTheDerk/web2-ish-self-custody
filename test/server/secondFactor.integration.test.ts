@@ -437,8 +437,10 @@ describe.skipIf(!url)("the second sign-in factor on PostgreSQL", () => {
       const limited = await expectCode(() => gated.completeSecondFactor({ ticket: last, code: "999999" }, ctx()), "rate-limited");
       expect(limited.details?.["rule"]).toBe("login-account");
       await expectCode(() => gated.completeSecondFactor({ ticket: outstanding, code: "123456" }, ctx()), "rate-limited");
+      // Sign-ins still get a ticket; its codes wait for the window like the others.
+      const fresh = await ticketFor(account);
+      await expectCode(() => gated.completeSecondFactor({ ticket: fresh, code: "123456" }, ctx()), "rate-limited");
       expect(verifyCalls.length).toBe(calls);
-      await expectCode(() => login(account, account.key), "rate-limited");
       expect(await sessionCount(account.accountId)).toBe(1);
       // An hour later the outstanding ticket has expired, and a fresh sign-in works.
       const later = ctx({ now: new Date(Date.now() + 3_601_000) });
@@ -481,16 +483,58 @@ describe.skipIf(!url)("the second sign-in factor on PostgreSQL", () => {
         (r) => (r["metadata"] as Record<string, unknown>)["exhausted"] === true,
       );
       expect(exhausted).toHaveLength(5);
-      // 25 wrong codes in the hour: the password alone no longer gets a ticket.
-      const limited = await expectCode(() => login(account, account.key), "rate-limited");
+      // 25 wrong codes in the hour: the password still gets a ticket, but no code is checked on it.
+      const limited = await expectCode(
+        async () => gated.completeSecondFactor({ ticket: await ticketFor(account), code: "123456" }, ctx()),
+        "rate-limited",
+      );
       expect(limited.details?.["rule"]).toBe("login-account");
-      // An hour later it does.
+      // An hour later a code is.
       const later = ctx({ now: new Date(Date.now() + 3_601_000) });
       const challenge = await gated.createChallenge(account.name, "login", later);
       const result = await gated.login(
         { username: account.name, challengeId: challenge.id, signature: sign(account.key, challenge.message) },
         later,
       );
+      expect(result.secondFactor).toBe("totp");
+      expect(await authenticates((await gated.completeSecondFactor({ ticket: result.ticket!, code: "123456" }, later)).session.token)).toBe(true);
+    });
+
+    it("KA2-057: wrong codes from one address never keep the owner's right code from another address out", async () => {
+      const account = await register("one-address", {});
+      const attacker = ctx();
+      // The password holder, from one address, spends what it can.
+      const outcomes: string[] = [];
+      for (let ticketNumber = 1; ticketNumber <= 5; ticketNumber += 1) {
+        const ticket = await ticketFor(account);
+        for (let attempt = 1; attempt <= 5; attempt += 1) {
+          outcomes.push((await rejection(() => gated.completeSecondFactor({ ticket, code: "999999" }, attacker))).code);
+        }
+      }
+      // One ticket's worth is checked (its fifth wrong code kills it), the rest refused unseen.
+      expect(outcomes.slice(0, 5).includes("rate-limited")).toBe(false);
+      expect(outcomes.slice(5).every((code) => code === "rate-limited")).toBe(true);
+      const refused = await expectCode(
+        async () => gated.completeSecondFactor({ ticket: await ticketFor(account), code: "123456" }, attacker),
+        "rate-limited",
+      );
+      expect(refused.details?.["rule"]).toBe("login-account-client");
+      // The owner, password and code, on a fresh ticket from its own address.
+      const owner = await gated.completeSecondFactor({ ticket: await ticketFor(account), code: "123456" }, ctx());
+      expect(await authenticates(owner.session.token)).toBe(true);
+      expect(await accountGuessesOf(account.accountId)).toEqual([5]);
+    });
+
+    it("KA2-057: a full account bucket refuses codes, never tickets, and right codes are checked again after it", async () => {
+      const account = await register("issuance", {});
+      for (let ticketNumber = 1; ticketNumber <= 5; ticketNumber += 1) {
+        const ticket = await ticketFor(account);
+        for (let attempt = 1; attempt <= 5; attempt += 1) {
+          await rejection(() => gated.completeSecondFactor({ ticket, code: "999999" }, ctx()));
+        }
+      }
+      expect(await accountGuessesOf(account.accountId)).toEqual([25]);
+      const result = await login(account, account.key);
       expect(result.secondFactor).toBe("totp");
     });
 
@@ -582,33 +626,98 @@ describe.skipIf(!url)("the second sign-in factor on PostgreSQL", () => {
       };
     }
 
-    it("account recovery by email replaces the key but answers a ticket bound to the new key", async () => {
+    it("KA2-420: account recovery by email replaces nothing until the factor passes, then all of it", async () => {
       const account = await register("email", {}, `email-${suffix}-${crypto.randomUUID().slice(0, 6)}@example.org`);
       await enableEmailReset(account);
       const to = newKey();
       const { challenge, result } = await emailReset(gated, account, to);
+      // Another reset, started after the code was spent: still open until the factor passes.
+      const other = (await gated.startSignedInReset(account.session.token, ctx())).reset;
       expect(result.session).toBeUndefined();
       expect(result.secondFactor).toBe("totp");
-      expect(result.wallets[0]!.publicKey).toBe(to.identifier);
-      expect(result.revokedSessionIds.length).toBeGreaterThan(0);
-      expect(await authenticates(account.session.token)).toBe(false);
+      // Nothing replaced yet: the old key, no session revoked.
+      expect(result.wallets[0]!.publicKey).toBe(account.key.identifier);
+      expect(result.revokedSessionIds).toEqual([]);
+      expect(await authenticates(account.session.token)).toBe(true);
       expect(requiredCalls.at(-1)).toMatchObject({ accountId: account.accountId, context: { purpose: "email-reset" } });
-      // No live session exists before the factor passes.
-      const live = await first.query(
-        `SELECT count(*)::int AS n FROM ${prefix}_sessions WHERE account_id = $1::uuid AND revoked_at IS NULL`,
-        [account.accountId],
-      );
-      expect(live.rows[0]!["n"]).toBe(0);
       const [row] = (await ticketRows(account.accountId)).filter((r) => r["purpose"] === "email-reset");
       expect(row!["public_key"]).toBe(to.identifier);
       expect(row!["challenge_id"]).toBe(challenge.id);
-      const reset = await audit(account.accountId, "account.email-reset");
-      expect(reset.at(-1)!["metadata"]).toMatchObject({ secondFactorTicketId: row!["id"] });
+      expect(await audit(account.accountId, "account.email-reset")).toHaveLength(0);
+      // The old password still signs in (to its own ticket).
+      expect((await login(account, account.key)).secondFactor).toBe("totp");
       await expectCode(() => gated.completeSecondFactor({ ticket: result.ticket!, code: "000000" }, ctx()), "second-factor-invalid");
+      expect(await authenticates(account.session.token)).toBe(true);
+      // The right code replaces the key, revokes every session and closes the other resets.
       const completed = await gated.completeSecondFactor({ ticket: result.ticket!, code: "123456" }, ctx());
       expect(completed.purpose).toBe("email-reset");
       expect(await authenticates(completed.session.token)).toBe(true);
+      expect(await authenticates(account.session.token)).toBe(false);
+      expect((await gated.listWallets(account.accountId))[0]!.publicKey).toBe(to.identifier);
+      await expectCode(() => login(account, account.key), "invalid-signature");
+      expect((await login(account, to)).secondFactor).toBe("totp");
+      const closed = await first.query(`SELECT aborted_at FROM ${prefix}_account_resets WHERE id = $1::uuid`, [other.id]);
+      expect(closed.rows[0]?.["aborted_at"] ?? null).not.toBeNull();
+      const [reset] = await audit(account.accountId, "account.email-reset");
+      expect(reset!["metadata"]).toMatchObject({ method: "email", revokedSessions: 1, sessionId: completed.session.session.id });
       expect((await audit(account.accountId, "session.second-factor-ok")).at(-1)!["metadata"]).toMatchObject({ purpose: "email-reset" });
+    });
+
+    it("KA2-420: codes on email reset tickets never spend the sign-in's budget", async () => {
+      const account = await register("email-budget", {}, `budget-${suffix}-${crypto.randomUUID().slice(0, 6)}@example.org`);
+      await enableEmailReset(account);
+      for (let round = 0; round < 2; round += 1) {
+        const { result } = await emailReset(gated, account, newKey());
+        for (let attempt = 1; attempt <= 5; attempt += 1) {
+          await rejection(() => gated.completeSecondFactor({ ticket: result.ticket!, code: "999999" }, ctx()));
+        }
+      }
+      expect(await accountGuessesOf(account.accountId)).toEqual([]);
+      expect(await authenticates(account.session.token)).toBe(true);
+      const owner = await gated.completeSecondFactor({ ticket: await ticketFor(account), code: "123456" }, ctx());
+      expect(await authenticates(owner.session.token)).toBe(true);
+    });
+
+    it("refuses a waiting email reset whose account changed key or turned recovery by email off", async () => {
+      const account = await register("email-fence", {}, `fence-${suffix}-${crypto.randomUUID().slice(0, 6)}@example.org`);
+      await enableEmailReset(account);
+      const { result } = await emailReset(gated, account, newKey());
+      // The owner changes the password meanwhile.
+      const next = newKey();
+      const challenge = await gated.createChallenge(account.name, "rotation", ctx());
+      const message = messageFor(challenge, "sign-in-key-rotation", keyPrincipal(account.key), keyPrincipal(next));
+      await gated.rotateSignInKey(
+        account.session.token,
+        { challengeId: challenge.id, newKey: enrolled(next), authorizerSignature: sign(account.key, message), subjectSignature: sign(next, message) },
+        ctx(),
+      );
+      const sessionsBefore = await sessionCount(account.accountId);
+      await expectCode(() => gated.completeSecondFactor({ ticket: result.ticket!, code: "123456" }, ctx()), "second-factor-ticket-invalid");
+      expect(await sessionCount(account.accountId)).toBe(sessionsBefore);
+      expect((await gated.listWallets(account.accountId))[0]!.publicKey).toBe(next.identifier);
+
+      const renewed = { ...account, key: next };
+      const waiting = await emailReset(gated, renewed, newKey());
+      await first.query(`UPDATE ${prefix}_accounts SET email_reset_enabled = false WHERE id = $1::uuid`, [account.accountId]);
+      await expectCode(() => gated.completeSecondFactor({ ticket: waiting.result.ticket!, code: "123456" }, ctx()), "second-factor-ticket-invalid");
+      expect((await gated.listWallets(account.accountId))[0]!.publicKey).toBe(next.identifier);
+    });
+
+    it("redeems an email reset ticket issued before the upgrade, whose reset already replaced the key, as a login", async () => {
+      const account = await register("email-legacy", {}, `legacy-${suffix}-${crypto.randomUUID().slice(0, 6)}@example.org`);
+      await enableEmailReset(account);
+      const to = newKey();
+      const { result } = await emailReset(gated, account, to);
+      // What the earlier statement left: the new key enrolled, the sessions revoked.
+      await first.query(
+        `UPDATE ${prefix}_account_wallets SET address = $2, address_normalized = lower($2), public_key = $2, sign_in_key_bound_at = now()
+          WHERE account_id = $1::uuid`,
+        [account.accountId, to.identifier],
+      );
+      await first.query(`UPDATE ${prefix}_sessions SET revoked_at = now() WHERE account_id = $1::uuid AND revoked_at IS NULL`, [account.accountId]);
+      const completed = await gated.completeSecondFactor({ ticket: result.ticket!, code: "123456" }, ctx());
+      expect(await authenticates(completed.session.token)).toBe(true);
+      expect(await audit(account.accountId, "account.email-reset")).toHaveLength(0);
     });
 
     it("consults required only for a caller who names a live email reset of the username", async () => {
