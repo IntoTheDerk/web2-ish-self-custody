@@ -1441,7 +1441,7 @@ export function accountChangeOperations(deps: AccountChangeDependencies): Accoun
         "recovery",
         context,
       ))
-        ? await deps.secondFactor.prepareTicket(recovery.accountId, challenge.id, context, true)
+        ? deps.secondFactor.prepareTicket(challenge.id)
         : null;
       const sessionTokenValue = generateSessionToken();
       const client = deps.sessionClientColumns(context);

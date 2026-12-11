@@ -90,6 +90,13 @@ describe("server-keyed salt", () => {
     expect(() => createOprfServer({ masterKey: new Uint8Array(32), serviceProfileId: "x" })).toThrow();
   });
 
+  it("KA2-213: refuses the identity element on both sides", () => {
+    const server = createOprfServer({ masterKey, serviceProfileId: vector.serviceProfileId });
+    expect(() => server.evaluate(vector.username, new Uint8Array(32))).toThrow(/not valid/u);
+    const request = startOprfSalt(vector.username, encoder.encode(vector.passwordUtf8));
+    expect(() => request.finish(new Uint8Array(32), publicSalt)).toThrow(/not valid/u);
+  });
+
   it("works once and zeroes what it held", () => {
     const server = createOprfServer({ masterKey, serviceProfileId: vector.serviceProfileId });
     const request = startOprfSalt(vector.username, encoder.encode(vector.passwordUtf8));
