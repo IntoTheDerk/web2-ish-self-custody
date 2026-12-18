@@ -44,6 +44,17 @@ read back the saved revision and descriptor before retrying. Use a separate
 history per deployment and address. Allocation of old assets or permissions
 requires an explicit chain or operator process. [Account enrollment routes](SERVER_API.md)
 
+## Registered Kalvora Multi-PQC wallets (`Kalvora Multi-PQC HD v1`)
+
+Multi-PQC chain wallets use `web2-ish-self-custody/chains/kalvora-pqc` and support 1 to 9 algorithms (`1..9`) sharing one Dynamic Salted Merkle Tree address.
+
+| Recovery source | Creation | What to keep |
+| --- | --- | --- |
+| Random root | Call `runPqcOperation({ operation: "create-vault", accountId, password, options: { algorithms, walletHash, accountIndex } })`. | The `web2ish-kalvora-pqc-vault-v1` envelope and either its password or one of the recovery codes |
+| Deterministic root | Request `PQC_APPLICATION_SECRET_LABEL` (`"kalvora-multi-pqc-hd-v1"`) under the account profile and pass the 32-byte secret to `runPqcOperation({ operation: "derive", ... })` or `create-vault`. | The complete `PqcWalletDescriptor` (including `scheme`, `accountIndex`, `walletHash`, `merkleRoot`, `address`, and all `keys` with their `leafSalt` and `leafIndex`), original enrollment name, secret label, profile, salt, application/network labels, password and any OPRF setup |
+
+Both `leafSalt` and keypairs are derived deterministically from the 64-byte root, and `(algorithm, leafSalt, merkleRoot, walletHash)` are persisted in the descriptor and bound into vault AAD. Legacy single-key `web2ish-kalvora-falcon-vault-v1` wallets remain supported unchanged through `chains/kalvora-falcon`.
+
 ## Account sign-in and recovery
 
 The service accepts the built-in `signInFalcon1024ExternalSalt` profile. In `per-account-deterministic` mode, use the account's enrollment name and salt from its saved setup. In `service-deterministic` mode, use the service salt. Both modes derive a Falcon-1024 sign-in key. The chain wallet can use random-root vault custody in either mode.

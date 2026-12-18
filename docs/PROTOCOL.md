@@ -216,6 +216,42 @@ The account key and the proposed chain-wallet key each sign the UTF-8 compact JS
 
 The server verifies the deployment, chain address and both proofs, then consumes the challenge and checks the expected revision before writing the descriptor and optional vault.
 
+## Registered Kalvora Multi-PQC custody (`Kalvora Multi-PQC HD v1`)
+
+The `chains/kalvora-pqc` and `chains/kalvora-pqc-intent` entry points support all 9 Kalvora Milestone 1 PQC signature algorithms (`FN_DSA_512` `1` through `SLH_DSA_SHA2_256S` `9`) and Dynamic Salted Merkle Tree wallet addresses (`KAL_WALLET_V2`).
+
+### Deterministic and random-root derivation
+
+- **Deterministic mode:** Request the existing profile's 32-byte application secret under the exact ASCII label `kalvora-multi-pqc-hd-v1`. Apply RFC 5869 HKDF-SHA-512 with that secret as input key material, empty salt, and UTF-8 info `web2ish/kalvora/multi-pqc-hd-v1/root/v1` to obtain a 64-byte root.
+- **Random-root mode:** Generate 64 bytes directly from the browser CSPRNG.
+- **HD expansion (`Kalvora Multi-PQC HD v1`):** Pass the 64-byte root to `PqcWallet.fromSeed` (`kalvora.js/wallet`) with `accountIndex`, `walletHash` (`1..11`), and `1..9` selected `SupportedKeyAlgorithm` values. For each algorithm, SLIP-0021 (`HMAC-SHA512` over `[ "Kalvora Multi-PQC HD v1", decimal(accountIndex), KeyAlgorithmName ]`) derives two independent 32-byte child seeds (`"keygen"` and `"leaf-salt"` via `SHAKE256`).
+- **Dynamic Salted Merkle Tree:** Leaves are sorted strictly ascending by `algorithm`, hashed with `SHA3-256(0x00 || "KAL_KEY_LEAF_V1" || u16_be(algorithm) || rawPublicKey || leafSalt)`, padded with `EmptyLeaf` to a power of two, and combined bottom-up (`0x01 || "KAL_KEY_NODE_V1"`). The wallet address is `hashWalletIdentity("KAL_WALLET_MERKLE_V1" || merkleRoot, walletHash)` encoded in canonical Base58 (`32..1554` characters).
+
+### Descriptor and vault format (`web2ish-kalvora-pqc-vault-v1`)
+
+The public descriptor persists `scheme` (`"Kalvora Multi-PQC HD v1"`), `accountIndex`, `walletHash`, `merkleRoot` (64 lowercase hex characters, non-zero), `address`, and `keys` (sorted strictly ascending by `algorithm`, each carrying `algorithm`, `publicKey`, 32-byte `leafSalt` hex, and `leafIndex`).
+
+The encrypted envelope format `web2ish-kalvora-pqc-vault-v1` uses AES-256-GCM with a random 32-byte data key sealing the 64-byte root, password wrapping at scrypt `N=65536, r=8, p=1, dkLen=32`, and `1..10` recovery slots using HKDF-SHA-256 info `web2ish/kalvora/pqc-vault/recovery/v1`. Every box binds AAD as compact UTF-8 JSON:
+
+```text
+[format, accountId, source, scheme, accountIndex, walletHash, merkleRoot, address, keysDigestHex, purpose, hint]
+```
+
+where `keysDigestHex` is lowercase SHA-256 hex over `JSON.stringify(keys.map(k => [k.algorithm, k.publicKey, k.leafSalt, k.leafIndex]))`.
+
+### Multi-PQC off-chain enrollment challenge
+
+The account's primary Falcon-1024 sign-in key and the selected active PQC wallet key (`enrollmentAlgorithm`) each sign the UTF-8 compact JSON encoding of:
+
+```text
+["web2ish-kalvora-pqc-enrollment-v1", serviceProfileId, accountId, deploymentId,
+ enrollmentAlgorithm, scheme, accountIndex, walletHash, merkleRoot, address,
+ keys.map(k => [k.algorithm, k.publicKey, k.leafSalt, k.leafIndex]),
+ expectedRevision, vaultDigest, challengeId, expiresAt]
+```
+
+The server recomputes the Merkle root and address via `kalvora.js/wallet` and verifies both signatures before storing the descriptor and optional encrypted vault.
+
 ## Versioning
 
 A change to a credential transcript, KDF, key-generation recipe, codec, or address encoding requires a new immutable ID and vector. A change to an authentication or account-change transcript requires a new domain. Persist the original profile, codec, application, network and salt with the account. Record each chain wallet's scheme, variant, hash, account index and public descriptor.

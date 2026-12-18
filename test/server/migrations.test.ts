@@ -469,3 +469,28 @@ describe("public salt provisioning", () => {
     expect(sql).toContain("restore its original public salt from backup");
   });
 });
+
+describe("migration 18, registered Multi-PQC wallets", () => {
+  const pqcConfig = resolveIdentityServiceConfig({
+    serviceProfileId: "acme.identity",
+    profile: kalvoraEd25519ExternalSalt,
+    applicationId: "example-app",
+    networkId: "kalvora-mainnet",
+    tablePrefix: "acme_id",
+    pqcWallets: { deploymentId: "ab".repeat(32), storeVault: true },
+  });
+  const pqcMigrations = identityMigrations(pqcConfig);
+
+  it("emits migration 18 only when pqcWallets is configured", () => {
+    expect(migrations.find((candidate) => candidate.version === 18)).toBeUndefined();
+    const m18 = pqcMigrations.find((candidate) => candidate.version === 18);
+    expect(m18?.name).toBe("registered-pqc-wallets");
+    expect(m18?.statements).toHaveLength(2);
+    const normalized = (m18?.statements ?? []).map((s) => s.replace(/\s+/gu, " ").trim());
+    expect(normalized[0]).toContain("CREATE TABLE IF NOT EXISTS acme_id_pqc_wallets");
+    expect(normalized[0]).toContain("CHECK (octet_length(address) BETWEEN 32 AND 1554)");
+    expect(normalized[0]).toContain("PRIMARY KEY (account_id, deployment_id, address)");
+    expect(normalized[1]).toContain("CREATE TABLE IF NOT EXISTS acme_id_pqc_challenges");
+    expect(normalized[1]).toContain("PRIMARY KEY (session_id, deployment_id)");
+  });
+});

@@ -68,6 +68,14 @@ W2SC_CHROMIUM=/path/to/chrome node scripts/test-falcon-browser.mjs "$out"
 "$NODE_BUILD/falcon-wallet-settlement-test" --client-interop "$out/registration.pb" "$out/coin.pb"
 ```
 
+## Register a Multi-PQC wallet and manage keys (Milestone 1)
+
+With `kalvora.js` Milestone 1 (`feat/multi-pqc-milestone-1` / `0.0.2-alpha.2+`), use `web2-ish-self-custody/chains/kalvora-pqc` and `web2-ish-self-custody/chains/kalvora-pqc-intent` for `WalletRegistration` (`MultiKeyRegistration`), `ActivateWalletKeyTXN`, `UpdateWalletKeysTXN` (including `DirectKeyBinding` over `KAL_KEY_BIND_V1`), and `CoinTXN` with `auth.signatureAlgorithm[]`.
+
+1. Derive or create the `PqcWalletDescriptor` inside the dedicated worker with `runPqcOperation({ operation: "create-vault", ... })` or `runPqcOperation({ operation: "derive", ... })`. Persist `(algorithm, leafSalt, merkleRoot, walletHash)` via `pqcWallets` (`POST /pqc-wallets/challenges` + `PUT /pqc-wallets`).
+2. Build `WalletRegistration` (`multiPqc`), `ActivateWalletKeyTXN`, `UpdateWalletKeysTXN`, or `CoinTXN` with `kalvora.js`, wrap it in `preparePqcTransaction(serializeTransaction(tx), pinnedContext, role)`, confirm `intent.review` in trusted UI, and invoke `runPqcOperation({ operation: "sign-transaction", algorithm, intent, wallet, expected: enrolledDescriptor })`.
+3. Attach the returned proof using `pqcDraftProof(intent, enrolledDescriptor, proof)` (or countersign `base.feePayer` for `sponsor-registration`), finalize, and wait for the matching finalized receipt. Phase 2 multisig `WalletPolicy` / `WalletWitness` / `BaseTXN.expiresAt` flows are intentionally excluded in Milestone 1.
+
 ## Adopting Falcon accounts
 
 1. Pin the same reviewed Web2ish commit in the frontend and backend. Install `kalvora.js@0.0.2-alpha.1` in components that use chain wallets.

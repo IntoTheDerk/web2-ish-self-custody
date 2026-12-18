@@ -2,10 +2,10 @@ import { create } from "@bufbuild/protobuf";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import bs58 from "bs58";
 import { KALVORA_NATIVE_TOKEN, serializeTransaction } from "kalvora.js/native";
-import { FalconKey } from "kalvora.js/wallet";
-import { CoinTXNSchema, FeePayerSchema } from "kalvora.js/dist/proto/generated/txn_pb.js";
+import { FalconKey, KEY_ALGORITHM, PqcWallet } from "kalvora.js/wallet";
+import { CoinTXNSchema } from "kalvora.js/dist/proto/generated/txn_pb.js";
 import { createSigningDraft } from "kalvora.js/dist/src/sign/draft.js";
-import { getSponsorSigningBytes, getTransactionSigningBytes } from "kalvora.js/dist/src/sign/finalize.js";
+import { getTransactionSigningBytes } from "kalvora.js/dist/src/sign/finalize.js";
 import { buildWalletRegistration } from "kalvora.js/dist/src/wallet-registration/index.js";
 import { describe, expect, it } from "vitest";
 import { falconDraftProof, prepareFalconTransaction, validatedFalconTransactionBytes } from "../../src/chains/kalvoraIntent.js";
@@ -16,9 +16,12 @@ const sponsor = FalconKey.fromSeed(new Uint8Array(64).fill(7), { variant: 2 });
 const descriptor = (key: FalconKey) => ({ publicKey: key.publicKey, address: key.address, variant: 2 as const, walletHash: 1 as const });
 const address = bs58.decode(key.address);
 const sponsorAddress = bs58.decode(sponsor.address);
-const registration = () => buildWalletRegistration({ rawPublicKey: key.rawPublicKey, variant: key.variant }, {
-  nonce: 1n, feeAmountParts: "120", grpcConfig: { transactionContext: context },
-});
+const registration = () => {
+  const wallet = PqcWallet.fromSeed(new Uint8Array(64).fill(3), { algorithms: [KEY_ALGORITHM.FN_DSA_1024] });
+  return buildWalletRegistration(wallet.getRegistrationInput(KEY_ALGORITHM.FN_DSA_1024), {
+    nonce: 1n, feeAmountParts: "120", grpcConfig: { transactionContext: context },
+  });
+};
 const payment = () => create(CoinTXNSchema, {
   base: { publicKey: { walletAddress: address }, chainId: context.chainId,
     signatureDomain: new TextEncoder().encode("KAL_USER_TXN_V1"), intendedType: 1, feeAmount: "122", feeId: "$KAL+1",
@@ -30,22 +33,11 @@ const payment = () => create(CoinTXNSchema, {
 });
 
 describe("Falcon registration and payment intents", () => {
-  it("attaches an owner proof and verifies the owner before a registration sponsor signs", async () => {
+  it("rejects Milestone 1 WalletRegistration and directs callers to ./chains/kalvora-pqc-intent", async () => {
     const tx = await registration();
-    const intent = prepareFalconTransaction(serializeTransaction(tx), context, { kind: "register" });
-    const bytes = validatedFalconTransactionBytes(intent, descriptor(key));
-    expect(bytes).toEqual(getTransactionSigningBytes(tx, context));
-    const draft = createSigningDraft(tx, { context });
-    draft.attach(falconDraftProof(intent, descriptor(key), await key.sign(bytes)));
-    const signed = draft.finalize();
-    expect(signed.base?.hash).toHaveLength(32);
-    delete signed.base!.hash;
-    signed.base!.feePayer = create(FeePayerSchema, { publicKey: { walletAddress: sponsorAddress }, nonce: 3n });
-    const sponsored = prepareFalconTransaction(serializeTransaction(signed), context, { kind: "sponsor-registration" });
-    expect(validatedFalconTransactionBytes(sponsored, descriptor(sponsor))).toEqual(getSponsorSigningBytes(signed, context));
-    expect(sponsored.review).toMatchObject({ owner: key.address, sponsor: sponsor.address, sponsorNonce: "3" });
-    signed.base!.feeAmount = "999";
-    expect(() => prepareFalconTransaction(serializeTransaction(signed), context, { kind: "sponsor-registration" })).toThrow(/owner proof/);
+    for (const kind of ["register", "sponsor-registration"] as const) {
+      expect(() => prepareFalconTransaction(serializeTransaction(tx), context, { kind })).toThrow(/kalvora-pqc-intent/);
+    }
   });
 
   it("signs exact Coin input slots, including the zero-amount fee payer", async () => {
@@ -63,13 +55,14 @@ describe("Falcon registration and payment intents", () => {
     expect(signed.base?.hash).toHaveLength(32);
   });
 
-  it("refuses a Falcon-512 registration and a 512 Coin proof relabeled as 1024", async () => {
+  it("refuses a Milestone 1 registration and a Falcon-512 Coin proof relabeled as 1024", async () => {
     const legacy = FalconKey.fromSeed(new Uint8Array(64).fill(3), { variant: 1 });
-    const legacyRegistration = await buildWalletRegistration({ rawPublicKey: legacy.rawPublicKey, variant: 1 }, {
+    const legacyWallet = PqcWallet.fromSeed(new Uint8Array(64).fill(3), { algorithms: [KEY_ALGORITHM.FN_DSA_512] });
+    const legacyRegistration = await buildWalletRegistration(legacyWallet.getRegistrationInput(KEY_ALGORITHM.FN_DSA_512), {
       nonce: 1n, feeAmountParts: "120", grpcConfig: { transactionContext: context },
     });
     for (const kind of ["register", "sponsor-registration"] as const) {
-      expect(() => prepareFalconTransaction(serializeTransaction(legacyRegistration), context, { kind })).toThrow(/1024/);
+      expect(() => prepareFalconTransaction(serializeTransaction(legacyRegistration), context, { kind })).toThrow(/kalvora-pqc-intent/);
     }
     const tx = payment();
     tx.base!.publicKey!.walletAddress = bs58.decode(legacy.address);

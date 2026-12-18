@@ -2,11 +2,11 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import bs58 from "bs58";
 import { deserializeTransaction, isValidContractId, serializeTransaction, type SerializedTransaction } from "kalvora.js/native";
-import { deriveFalconAddress, falconVariantFromKey, isWalletAddressBytes, verifyFalconSignature } from "kalvora.js/wallet";
-import type { CoinTXN, PublicKey, WalletRegistration } from "kalvora.js/dist/proto/generated/txn_pb.js";
+import { deriveFalconAddress, isWalletAddressBytes, verifyFalconSignature } from "kalvora.js/wallet";
+import type { CoinTXN, PublicKey } from "kalvora.js/dist/proto/generated/txn_pb.js";
 import type { TransactionContext } from "kalvora.js/dist/src/sign/context.js";
 import type { DetachedTransactionProof } from "kalvora.js/dist/src/sign/draft.js";
-import { getSponsorSigningBytes, getTransactionSigningBytes } from "kalvora.js/dist/src/sign/finalize.js";
+import { getTransactionSigningBytes } from "kalvora.js/dist/src/sign/finalize.js";
 import { assertTransactionTimeWindow } from "kalvora.js/dist/src/shared/tx/expiry.js";
 import { decodeFalcon1024Key, type FalconDescriptor } from "./kalvoraFalconFormat.js";
 
@@ -48,7 +48,7 @@ function inspect(envelope: SerializedTransaction, context: TransactionContext, r
   if (envelope.type !== "kal_txn.WalletRegistration" && envelope.type !== "kal_txn.CoinTXN") {
     throw new Error("Unsupported Falcon transaction type");
   }
-  const tx = deserializeTransaction(envelope) as WalletRegistration | CoinTXN;
+  const tx = deserializeTransaction(envelope) as { $typeName: "kal_txn.WalletRegistration"; base?: CoinTXN["base"] } | CoinTXN;
   if (serializeTransaction(tx).data !== envelope.data) throw new Error("Expected canonical protobuf encoding");
   rejectUnknownFields(tx);
   const base = tx.base;
@@ -71,26 +71,9 @@ function inspect(envelope: SerializedTransaction, context: TransactionContext, r
     interfaceAddress: base.interfaceAddress === undefined ? null : walletAddress(base.interfaceAddress),
   };
   if (tx.$typeName === "kal_txn.WalletRegistration") {
-    const ownerBytes = getTransactionSigningBytes(tx, context);
-    if (role.kind !== "register" && role.kind !== "sponsor-registration") throw new Error("Expected registration role");
-    if (base.nonce !== 1n || tx.identity.case !== "falcon") throw new Error("Expected fresh single-key registration");
-    const { variant, rawPublicKey } = tx.identity.value;
-    if (variant !== 2 || falconVariantFromKey(rawPublicKey) !== variant || walletAddress(deriveFalconAddress(rawPublicKey, tx.walletHash)) !== owner) {
-      throw new Error("Registration requires a Falcon-1024 key matching the owner address");
-    }
-    const publicKey = bs58.encode(rawPublicKey);
-    const registration = { ...terms, publicKey, variant, walletHash: tx.walletHash };
-    if (role.kind === "sponsor-registration") {
-      const payer = base.feePayer;
-      if (!payer || payer.signature.length || !base.signature || !verifyFalconSignature(rawPublicKey, ownerBytes, base.signature)) {
-        throw new Error("Expected a valid owner proof before sponsoring registration");
-      }
-      const sponsor = authorizer(payer.publicKey);
-      const bytes = getSponsorSigningBytes(tx, context);
-      return { bytes, signer: sponsor, review: { ...registration, kind: role.kind, sponsor, sponsorNonce: payer.nonce.toString() } };
-    }
-    if (base.signature !== undefined || base.feePayer) throw new Error("Expected unsigned owner registration");
-    return { bytes: ownerBytes, signer: owner, review: { ...registration, kind: role.kind } };
+    throw new Error(
+      "Direct-key WalletRegistration.falcon was retired in Milestone 1 (a45fabf8); use ./chains/kalvora-pqc-intent for MultiKeyRegistration.",
+    );
   }
   const auth = tx.auth;
   if (role.kind !== "pay" || !Number.isSafeInteger(role.inputSlot) || !auth ||
@@ -163,10 +146,6 @@ export function validatedFalconTransactionBytes(intent: ReviewedFalconTransactio
   if (result.signer !== signer.address || intent.signingDigest !== bytesToHex(sha256(result.bytes)) ||
       JSON.stringify(intent.review) !== JSON.stringify(result.review)) {
     throw new Error("Transaction or selected signer differs from the reviewed intent");
-  }
-  if (result.review.kind === "register" && (result.review.publicKey !== signer.publicKey ||
-      result.review.variant !== signer.variant || result.review.walletHash !== signer.walletHash)) {
-    throw new Error("Registration differs from the enrolled Falcon descriptor");
   }
   return result.bytes;
 }

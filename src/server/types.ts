@@ -12,6 +12,14 @@ export type FalconWalletOptions = Readonly<{
   allowWrites?: boolean;
 }>;
 
+export type PqcWalletOptions = Readonly<{
+  deploymentId: string;
+  /** Permit client-encrypted Multi-PQC envelopes. Defaults to false. */
+  storeVault?: boolean;
+  /** Disable new challenges and writes while preserving authenticated reads. */
+  allowWrites?: boolean;
+}>;
+
 /**
  * The shape of an emailed verification code. `symbols8` (the default) is 8
  * symbols of a 32-symbol alphabet, about 40 bits, typed `ABCD-2345`.
@@ -42,6 +50,8 @@ export const challengePurposes: readonly ChallengePurpose[] = Object.freeze([
 export type IdentityServiceConfig = Readonly<{
   /** Opt in to separate registered Falcon wallets on this pinned V2 chain ID. */
   falconWallets?: FalconWalletOptions;
+  /** Opt in to separate registered Multi-PQC wallets on this pinned V2 chain ID. */
+  pqcWallets?: PqcWalletOptions;
   serviceProfileId: string;
   /**
    * The shipped Falcon account profile pins the KDF, transcript domains,
@@ -279,6 +289,7 @@ export type SecurityEventHook = (event: SecurityEventNotice) => void | Promise<v
 
 export type ResolvedIdentityServiceConfig = Readonly<{
   falconWallets?: FalconWalletOptions;
+  pqcWallets?: PqcWalletOptions;
   serviceProfileId: string;
   profile: DerivationProfile;
   applicationId: string;

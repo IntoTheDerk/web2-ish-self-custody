@@ -245,6 +245,21 @@ function resolveAuditRetentionDays(value: unknown): number | null {
   return assertPositiveInteger(value, "auditRetentionDays", MAX_AUDIT_RETENTION_DAYS);
 }
 
+function resolveWalletDeploymentOptions<T extends { deploymentId: string; storeVault?: boolean; allowWrites?: boolean }>(
+  value: T | undefined,
+  label: string,
+): T | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== "object" ||
+      typeof value.deploymentId !== "string" || !/^[0-9a-f]{64}$/u.test(value.deploymentId) ||
+      (value.storeVault !== undefined && typeof value.storeVault !== "boolean") ||
+      (value.allowWrites !== undefined && typeof value.allowWrites !== "boolean") ||
+      Object.keys(value).some((key) => !["deploymentId", "storeVault", "allowWrites"].includes(key))) {
+    throw new IdentityError(`Invalid ${label} wallet deployment options.`, "invalid-service-profile");
+  }
+  return Object.freeze({ ...value }) as T;
+}
+
 export function resolveIdentityServiceConfig(
   config: IdentityServiceConfig | SecondFactorIdentityServiceConfig,
 ): ResolvedIdentityServiceConfig {
@@ -264,20 +279,15 @@ export function resolveIdentityServiceConfig(
     );
   }
   const secondFactor = resolveSecondFactor(config.secondFactor);
-  const falcon = config.falconWallets;
-  if (falcon !== undefined && (falcon === null || typeof falcon !== "object" ||
-      typeof falcon.deploymentId !== "string" || !/^[0-9a-f]{64}$/u.test(falcon.deploymentId) ||
-      (falcon.storeVault !== undefined && typeof falcon.storeVault !== "boolean") ||
-      (falcon.allowWrites !== undefined && typeof falcon.allowWrites !== "boolean") ||
-      Object.keys(falcon).some((key) => !["deploymentId", "storeVault", "allowWrites"].includes(key)))) {
-    throw new IdentityError("Invalid Falcon wallet deployment options.", "invalid-service-profile");
-  }
+  const falcon = resolveWalletDeploymentOptions(config.falconWallets, "Falcon");
+  const pqc = resolveWalletDeploymentOptions(config.pqcWallets, "Multi-PQC");
   const emailVerificationCodeFormat = resolveEmailVerificationCodeFormat(
     config.emailVerificationCodeFormat,
   );
   return Object.freeze({
     walletMode,
-    ...(falcon === undefined ? {} : { falconWallets: Object.freeze({ ...falcon }) }),
+    ...(falcon === undefined ? {} : { falconWallets: falcon }),
+    ...(pqc === undefined ? {} : { pqcWallets: pqc }),
     serviceProfileId: config.serviceProfileId,
     profile,
     applicationId: config.applicationId,

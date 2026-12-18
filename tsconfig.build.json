@@ -12,7 +12,10 @@
     "src/server/public.ts",
     "src/chains/kalvoraFalcon.ts",
     "src/chains/kalvoraFalconWorker.ts",
-    "src/chains/kalvoraIntent.ts"
+    "src/chains/kalvoraIntent.ts",
+    "src/chains/kalvoraPqc.ts",
+    "src/chains/kalvoraPqcWorker.ts",
+    "src/chains/kalvoraPqcIntent.ts"
   ],
   "exclude": ["test"]
 }

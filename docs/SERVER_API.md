@@ -57,6 +57,21 @@ The service authenticates accounts with `signInFalcon1024ExternalSalt`. Its
 `wallets` response field and `IdentityWallet` type describe enrolled account
 keys. Registered Kalvora wallets have independent keys and a separate API.
 
+## Registered Kalvora Multi-PQC wallets
+
+Configure `pqcWallets: { deploymentId, storeVault: true }` alongside or instead
+of `falconWallets`, and run `service.migrate()`. Migration 18 creates
+`<p>_pqc_wallets` (accepting Base58 addresses of length `32..1554`) and
+`<p>_pqc_challenges`, leaving `<p>_falcon_wallets` and `<p>_falcon_challenges`
+untouched.
+
+| Method and route (under `/identity`) | Request and result |
+| --- | --- |
+| `POST /pqc-wallets/challenges` | Send `{ descriptor, enrollmentAlgorithm, expectedRevision, vaultDigest }`. `enrollmentAlgorithm` must be an active algorithm in `descriptor.keys`. Use `pqcVaultDigest(vault)` or `null`. |
+| `PUT /pqc-wallets` | Send `{ challengeId, accountSignature, pqcSignature, vault }`. Both signatures are lowercase hex; `pqcSignature` is verified under `enrollmentAlgorithm`, and the server recomputes the Merkle tree and address via `kalvora.js/wallet`. Body limit is 128 KiB to accommodate `SLH_DSA_SHA2_256S` signatures and multi-key vaults. |
+| `GET /pqc-wallets` | Lists up to 50 public `{ descriptor, revision }` entries in `wallets` (`?after=<address>`). |
+| `GET /pqc-wallets?address=<address>` | Returns `{ descriptor, revision, vault }` for this deployment, or `404`. |
+
 Choose `service-deterministic` for a shared public salt or
 `per-account-deterministic` for a per-account salt supplied in the challenge's
 `walletSetup`. The service supports optional key rotation, recovery keys,

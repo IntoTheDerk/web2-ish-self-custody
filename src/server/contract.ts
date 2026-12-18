@@ -42,6 +42,7 @@ import type {
 } from "./types.js";
 import type { AnyWalletVault } from "../vault.js";
 import type { FalconWalletService } from "./falconWallets.js";
+import type { PqcWalletService } from "./pqcWallets.js";
 
 /**
  * A session, or, with the `secondFactor` option and an account that needs it,
@@ -98,6 +99,7 @@ export type ResetCompletionResult<Curve extends AccountCurve = AccountCurve> = S
 export interface IdentityService<SecondFactor extends boolean = false, Curve extends AccountCurve = AccountCurve> {
   readonly config: ResolvedIdentityServiceConfig & { readonly profile: { readonly curve: Curve } };
   readonly falconWallets?: FalconWalletService;
+  readonly pqcWallets?: PqcWalletService;
 
   /** Applies pending migrations. Safe to call concurrently and repeatedly. */
   migrate(): Promise<readonly number[]>;

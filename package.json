@@ -25,6 +25,14 @@
       "types": "./dist/chains/kalvoraIntent.d.ts",
       "import": "./dist/chains/kalvoraIntent.js"
     },
+    "./chains/kalvora-pqc": {
+      "types": "./dist/chains/kalvoraPqc.d.ts",
+      "import": "./dist/chains/kalvoraPqc.js"
+    },
+    "./chains/kalvora-pqc-intent": {
+      "types": "./dist/chains/kalvoraPqcIntent.d.ts",
+      "import": "./dist/chains/kalvoraPqcIntent.js"
+    },
     "./server": {
       "types": "./dist/server/public.d.ts",
       "import": "./dist/server/public.js"
@@ -42,6 +50,7 @@
     "dist",
     "docs/*.md",
     "vectors/*falcon1024*.json",
+    "vectors/kalvora-multi-pqc-hd-v1.json",
     "vectors/oprf-salt-v1.json",
     "README.md",
     "SECURITY.md",
