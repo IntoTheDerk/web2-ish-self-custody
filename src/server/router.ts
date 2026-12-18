@@ -32,7 +32,6 @@ import {
   type ResolvedIdentityServiceConfig,
 } from "./types.js";
 import { parseWalletVault } from "../vault.js";
-import type { FalconEnrollmentProofs, FalconEnrollmentRequest, FalconWalletService } from "./falconWallets.js";
 import type { PqcEnrollmentProofs, PqcEnrollmentRequest, PqcWalletService } from "./pqcWallets.js";
 
 export type IdentityRouterOptions = Readonly<{
@@ -232,11 +231,11 @@ export function createIdentityRouter(
     emailVerification: options.emailVerification ?? null,
     authorizeVaultRead: options.authorizeVaultRead,
     clientLabel: options.clientLabel ?? null,
-    routes: withPqcRoutes(withFalconRoutes(withSecondFactorRoute(
+    routes: withPqcRoutes(withSecondFactorRoute(
       accountSecurityRoutes ? routesWithAccountSecurity : routes,
       // Read defensively: a hand-written service double may carry no config.
       (service.config as ResolvedIdentityServiceConfig | undefined)?.secondFactor !== undefined,
-    ), service.falconWallets), service.pqcWallets),
+    ), service.pqcWallets),
     sessionByIdRoute: accountSecurityRoutes ? sessionByIdRoute : null,
   });
 
@@ -932,35 +931,6 @@ async function handleUpdateVault(ctx: RouterContext, request: Request): Promise<
     throw new IdentityError("expectedRevision must be a number.", "invalid-request");
   }
   return jsonResponse(await ctx.service.updateWalletVault(token, readVault(body["vault"]), body["expectedRevision"], requestContext(ctx, request)));
-}
-
-function withFalconRoutes(
-  table: ReadonlyMap<string, ReadonlyMap<string, RouteHandler>>,
-  wallets: FalconWalletService | undefined,
-): ReadonlyMap<string, ReadonlyMap<string, RouteHandler>> {
-  if (wallets === undefined) return table;
-  const routes = new Map(table);
-  routes.set("/falcon-wallets/challenges", new Map<string, RouteHandler>([["POST", async (ctx, request) => {
-    const token = requireRequestToken(ctx, request);
-    const body = await readJsonObject(request, ["descriptor", "expectedRevision", "vaultDigest"]);
-    return jsonResponse(await wallets.challenge(token, body as FalconEnrollmentRequest, requestContext(ctx, request)));
-  }]]));
-  routes.set("/falcon-wallets", new Map<string, RouteHandler>([
-    ["GET", async (ctx, request) => {
-      const token = requireRequestToken(ctx, request);
-      const query = new URL(request.url).searchParams;
-      const address = query.get("address");
-      return jsonResponse(address === null
-        ? { wallets: await wallets.list(token, query.get("after") ?? undefined, requestContext(ctx, request)) }
-        : await wallets.get(token, address, requestContext(ctx, request)));
-    }],
-    ["PUT", async (ctx, request) => {
-      const token = requireRequestToken(ctx, request);
-      const body = await readJsonObject(request, ["challengeId", "accountSignature", "falconSignature", "vault"]);
-      return jsonResponse(await wallets.save(token, body as FalconEnrollmentProofs, requestContext(ctx, request)));
-    }],
-  ]));
-  return routes;
 }
 
 function withPqcRoutes(

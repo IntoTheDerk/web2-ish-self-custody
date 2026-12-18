@@ -17,14 +17,6 @@
       "types": "./dist/client.d.ts",
       "import": "./dist/client.js"
     },
-    "./chains/kalvora-falcon": {
-      "types": "./dist/chains/kalvoraFalcon.d.ts",
-      "import": "./dist/chains/kalvoraFalcon.js"
-    },
-    "./chains/kalvora-intent": {
-      "types": "./dist/chains/kalvoraIntent.d.ts",
-      "import": "./dist/chains/kalvoraIntent.js"
-    },
     "./chains/kalvora-pqc": {
       "types": "./dist/chains/kalvoraPqc.d.ts",
       "import": "./dist/chains/kalvoraPqc.js"

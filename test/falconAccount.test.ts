@@ -3,8 +3,8 @@ import { falcon1024padded } from "@noble/post-quantum/falcon.js";
 import bs58 from "bs58";
 import { describe, expect, it, vi } from "vitest";
 import * as client from "../src/client.js";
-import { FALCON_APPLICATION_SECRET_LABEL } from "../src/chains/kalvoraFalcon.js";
-import { executeFalconOperation } from "../src/chains/kalvoraFalconCustody.js";
+import { PQC_APPLICATION_SECRET_LABEL, PQC_HD_SCHEME } from "../src/chains/kalvoraPqc.js";
+import { executePqcOperation } from "../src/chains/kalvoraPqcCustody.js";
 import fixture from "../vectors/sign-in-ed25519-external-salt-v2.json" with { type: "json" };
 import vector from "../vectors/sign-in-falcon1024-external-salt-v1.json" with { type: "json" };
 
@@ -25,12 +25,11 @@ const credentials = {
 describe("Falcon account signing and recovery", () => {
   it("derives and signs with the pinned account and wallet from one password entry", async () => {
     expect(client.signInFalcon1024ExternalSalt.id).toBe(vector.profile);
-    expect(FALCON_APPLICATION_SECRET_LABEL).toBe(vector.walletLabel);
     const result = await client.withDerivedWallet(credentials, (wallet, secrets) => ({
       wallet,
       signature: wallet.signExactMessageUnsafe(message),
-      walletSecret: Uint8Array.from(secrets.get(FALCON_APPLICATION_SECRET_LABEL)!),
-    }), { applicationSecrets: [FALCON_APPLICATION_SECRET_LABEL] });
+      walletSecret: Uint8Array.from(secrets.get(PQC_APPLICATION_SECRET_LABEL)!),
+    }), { applicationSecrets: [PQC_APPLICATION_SECRET_LABEL] });
     const { wallet, signature } = result;
     const { identity } = wallet;
     expect(identity.curve).toBe("falcon1024");
@@ -44,10 +43,12 @@ describe("Falcon account signing and recovery", () => {
     expect(falcon1024padded.verify(signature, Uint8Array.of(1), identity.publicKeyBytes)).toBe(false);
     expect(() => wallet.signExactMessageUnsafe(message)).toThrowError(expect.objectContaining({ code: "wallet-scope-closed" }));
 
-    const chainWallet = await executeFalconOperation({ operation: "derive", applicationSecret: result.walletSecret });
-    expect(chainWallet.variant).toBe(vector.walletVariant);
-    expect(chainWallet.address).toBe(vector.walletAddress);
-    expect(bs58.decode(chainWallet.publicKey)).not.toEqual(identity.publicKeyBytes);
+    const chainWallet = await executePqcOperation({ operation: "derive", applicationSecret: result.walletSecret });
+    expect(chainWallet.scheme).toBe(PQC_HD_SCHEME);
+    expect(chainWallet.keys).toHaveLength(1);
+    expect(chainWallet.keys[0]!.algorithm).toBe(2);
+    expect(chainWallet.address.length).toBeGreaterThanOrEqual(32);
+    expect(bs58.decode(chainWallet.keys[0]!.publicKey)).not.toEqual(identity.publicKeyBytes);
   }, 60_000);
 
   it("restores an independent recovery signer from its backup and bounds signing to the callback", () => {

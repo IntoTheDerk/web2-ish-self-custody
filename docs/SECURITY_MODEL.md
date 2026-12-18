@@ -120,7 +120,7 @@ This optional salt exchange uses the Ristretto255 group. Falcon provides the acc
 
 ## Failure modes
 
-Account access and chain custody can fail independently. An authorized rotation or recovery binds a replacement account key. The encrypted Falcon wallet root and its unlock credentials are what preserve access to an existing wallet after those changes.
+Account access and chain custody can fail independently. An authorized rotation or recovery binds a replacement account key. The encrypted Multi-PQC wallet root and its unlock credentials are what preserve access to an existing wallet after those changes.
 
 - Forgotten password or username: permanent wallet loss, unless the wallet was enrolled in a wallet vault beforehand and its recovery code is still held.
 - Loss of the vault password and all valid vault recovery codes prevents unlocking a random-root wallet. A deterministic wallet may also be reconstructed with its complete original derivation inputs.
@@ -172,7 +172,7 @@ each is authorized by signatures over the
 | One statement | Each change re-checks its session or recovery token, the account's `active` status and the enrolled key under row locks, and revokes sessions in the same statement. A signed-in change whose enrolled key a rotation or a recovery moved before its statement locked the key is refused (`stale-key`), and of two completions of one recovery the second gets the uniform `invalid-signature`. Other concurrent changes apply one after the other ([details](SERVER_API.md#statements-and-lock-order)). |
 | Other sessions end | A rotation revokes every other session of the account and a recovery revokes every session. Login locks the account and rechecks the enrolled key before issuing a session, so a concurrent key replacement cannot leave a newly issued old-key session outside the completion's revocation snapshot. |
 | Recovery seed | A holder of the independent 32-byte recovery seed and username can authorize replacement of the account's sign-in key. Back up this seed privately. The server stores only its public key. Successful completion consumes the recovery key and revokes prior sessions. A fresh enrollment replaces the previous recovery factor. |
-| Wallet continuity | Completion binds a replacement sign-in key. An enrolled Falcon wallet descriptor stays linked to the account. Opening that wallet requires the original deterministic inputs or a recovery code or password for its encrypted root. |
+| Wallet continuity | Completion binds a replacement sign-in key. An enrolled Multi-PQC wallet descriptor stays linked to the account. Opening that wallet requires the original deterministic inputs or a recovery code or password for its encrypted root. |
 | The server is trusted for account control | An operator with database write access can bind any key or recovery key, as it always could bind any enrolled key; audit rows and the alerts in [SERVER_API.md](SERVER_API.md#what-an-operator-with-database-access-can-and-cannot-do) make that visible, not impossible. |
 | Uniform refusals | Every recovery failure an unauthenticated caller can cause is one `invalid-signature`; no code is added to `enumerationSensitiveCodes`. |
 
@@ -248,6 +248,6 @@ bits) by default, or 6 digits (about 20 bits) with
 
 The identity service stores the public sign-in key, profile and salt, session records and one-use challenges. With account recovery enabled it also stores the recovery public key and SHA-256 digests of short-lived recovery tokens. Email resets and optional second-factor tickets store digests of their codes and tokens. The SDK leaves the host's second-factor secrets with the host.
 
-An explicit Falcon wallet enrollment adds the descriptor and, if enabled, an encrypted root envelope. A database read can expose the password verifier and ciphertext for offline guessing. A database writer can change service-controlled account records. It still takes the wallet signing key to authorize an on-chain transaction. The client keeps passwords, recovery seeds, wallet roots, vault recovery codes and plaintext application secrets local.
+An explicit Multi-PQC wallet enrollment adds the descriptor and, if enabled, an encrypted root envelope. A database read can expose the password verifier and ciphertext for offline guessing. A database writer can change service-controlled account records. It still takes the wallet signing key to authorize an on-chain transaction. The client keeps passwords, recovery seeds, wallet roots, vault recovery codes and plaintext application secrets local.
 
 A server pepper used to generate an external salt is not wallet custody, but it introduces server dependency and does not stop the server from testing password guesses against a known public identity.

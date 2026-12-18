@@ -4,14 +4,6 @@ import type { AnyWalletVault } from "../vault.js";
 
 export type ServiceWalletMode = AccountWalletMode | "service-deterministic";
 
-export type FalconWalletOptions = Readonly<{
-  deploymentId: string;
-  /** Permit client-encrypted Falcon envelopes. Defaults to false. */
-  storeVault?: boolean;
-  /** Disable new challenges and writes while preserving authenticated reads. */
-  allowWrites?: boolean;
-}>;
-
 export type PqcWalletOptions = Readonly<{
   deploymentId: string;
   /** Permit client-encrypted Multi-PQC envelopes. Defaults to false. */
@@ -48,8 +40,6 @@ export const challengePurposes: readonly ChallengePurpose[] = Object.freeze([
  * persisted row immutable.
  */
 export type IdentityServiceConfig = Readonly<{
-  /** Opt in to separate registered Falcon wallets on this pinned V2 chain ID. */
-  falconWallets?: FalconWalletOptions;
   /** Opt in to separate registered Multi-PQC wallets on this pinned V2 chain ID. */
   pqcWallets?: PqcWalletOptions;
   serviceProfileId: string;
@@ -288,7 +278,6 @@ export type SecurityEventNotice = Readonly<{
 export type SecurityEventHook = (event: SecurityEventNotice) => void | Promise<void>;
 
 export type ResolvedIdentityServiceConfig = Readonly<{
-  falconWallets?: FalconWalletOptions;
   pqcWallets?: PqcWalletOptions;
   serviceProfileId: string;
   profile: DerivationProfile;

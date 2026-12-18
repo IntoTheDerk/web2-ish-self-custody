@@ -1,11 +1,12 @@
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { falcon1024padded } from "@noble/post-quantum/falcon.js";
-import { FalconKey } from "kalvora.js/wallet";
+import { PqcWallet, KEY_ALGORITHM } from "kalvora.js/wallet";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildFalconAccountChangeMessage, type AccountChangeAction } from "../../src/accountChange.js";
+import { PQC_HD_SCHEME, type PqcWalletDescriptor } from "../../src/chains/kalvoraPqcFormat.js";
 import { generateFalconRecoverySeed, signInFalcon1024ExternalSalt as profile, withFalconRecoveryKey } from "../../src/falconAccount.js";
-import { falconEnrollmentMessage } from "../../src/falconEnrollment.js";
+import { pqcEnrollmentMessage } from "../../src/pqcEnrollment.js";
 import { createIdentityService, pgDriver, type IdentityService } from "../../src/server/public.js";
 
 declare const process: { readonly env: Readonly<Record<string, string | undefined>> };
@@ -47,14 +48,14 @@ describe.skipIf(!url)("Falcon account authority on PostgreSQL", () => {
     await client.connect();
     service = createIdentityService(pgDriver(client), {
       ...binding, tablePrefix: prefix, profile, accountSecurity: { signInKeyRotation: true, recoveryKeys: true },
-      falconWallets: { deploymentId },
+      pqcWallets: { deploymentId },
     });
     await service.migrate();
   }, 60_000);
 
   afterAll(async () => {
     if (client) {
-      const tables = ["falcon_wallets", "falcon_challenges", "second_factor_tickets", "account_resets", "account_recoveries",
+      const tables = ["pqc_wallets", "pqc_challenges", "second_factor_tickets", "account_resets", "account_recoveries",
         "account_recovery_keys", "wallet_setups", "wallet_policy", "audit_events", "rate_limits", "email_verifications",
         "sessions", "auth_challenges", "account_wallets", "accounts", "service_profile_bootstrap", "service_profiles", "schema_migrations"];
       const functions = ["delete_account", "audit_events_keep_deleted_account", "cancel_undelivered_email_reset",
@@ -82,15 +83,27 @@ describe.skipIf(!url)("Falcon account authority on PostgreSQL", () => {
         username, ...current.enrolled, challengeId: signup.id, signature: current.sign(signup.message),
       });
       const token = registered.session.token;
-      const wallets = service.falconWallets!;
-      const chain = FalconKey.fromSeed(new Uint8Array(64).fill(5), { variant: 2 });
-      const descriptor = { scheme: "Kalvora Falcon HD v2" as const, variant: 2 as const, walletHash: 1 as const,
-        accountIndex: 0, address: chain.address, publicKey: chain.publicKey };
-      const challenge = await wallets.challenge(token, { descriptor, vaultDigest: null, expectedRevision: 0 });
-      const bytes = falconEnrollmentMessage(challenge);
-      const chainSignature = bytesToHex(await chain.sign(bytes));
+      const wallets = service.pqcWallets!;
+      const pqcWallet = PqcWallet.fromSeed(new Uint8Array(64).fill(5), { algorithms: [KEY_ALGORITHM.FN_DSA_1024], accountIndex: 0, walletHash: 1 });
+      const descriptor: PqcWalletDescriptor = {
+        scheme: PQC_HD_SCHEME,
+        accountIndex: 0,
+        walletHash: 1,
+        merkleRoot: bytesToHex(pqcWallet.merkleRoot),
+        address: pqcWallet.address,
+        keys: pqcWallet.keys.map((entry, leafIndex) => ({
+          algorithm: entry.algorithm,
+          publicKey: entry.publicKey,
+          leafSalt: bytesToHex(entry.leafSalt),
+          leafIndex,
+        })),
+      };
+      const enrollmentAlgorithm = KEY_ALGORITHM.FN_DSA_1024;
+      const challenge = await wallets.challenge(token, { descriptor, enrollmentAlgorithm, vaultDigest: null, expectedRevision: 0 });
+      const bytes = pqcEnrollmentMessage(challenge);
+      const chainSignature = bytesToHex(await pqcWallet.getKey(enrollmentAlgorithm).sign(bytes));
       const walletProof = { challengeId: challenge.challengeId, accountSignature: current.sign(bytes),
-        falconSignature: chainSignature, vault: null };
+        pqcSignature: chainSignature, vault: null };
       await expect(wallets.save(token, { ...walletProof, accountSignature: chainSignature }))
         .rejects.toMatchObject({ code: "invalid-signature" });
       expect(await wallets.save(token, walletProof)).toMatchObject({ descriptor, revision: 1 });

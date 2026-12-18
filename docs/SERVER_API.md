@@ -2,75 +2,46 @@
 
 Operator and integrator reference for `web2-ish-self-custody/server`.
 
-## Registered Kalvora wallets
+## Registered Kalvora Multi-PQC wallets
 
-To attach a Falcon wallet to an existing signed-in account, configure
-`falconWallets: { deploymentId, storeVault: true }` and run `service.migrate()`.
-Use the lowercase hex of the SDK's 32-byte V2 chain ID for the deployment whose
-block-zero hash the host independently pinned. Omit `storeVault` for a
-descriptor-only service. Migration 15 adds separate account associations and
-short-lived challenges. Each address retains its full case-sensitive Base58
-encoding. The account's original sign-in key, recovery and wallet records
-remain accessible through their existing routes.
+Configure `pqcWallets: { deploymentId, storeVault: true }` and run
+`service.migrate()`. Use the lowercase hex of the SDK's 32-byte V2 chain ID
+for the deployment whose block-zero hash the host independently pinned. Omit
+`storeVault` for a descriptor-only service. Migration 18 creates `<p>_pqc_wallets`
+(accepting Base58 addresses of length `32..1554`) and `<p>_pqc_challenges`.
+The account's original sign-in key, recovery and wallet records remain accessible
+through their existing routes.
 
 All routes below use the identity router's usual session and origin checks.
 
 | Method and route (under `/identity`) | Request and result |
 | --- | --- |
-| `POST /falcon-wallets/challenges` | Send `{ descriptor, expectedRevision, vaultDigest }`. Use revision 0 for enrollment. Compute the digest with `falconVaultDigest(vault)`, or use `null` for descriptor-only storage. Returns a challenge. A new challenge supersedes that session's previous one for this deployment. |
-| `PUT /falcon-wallets` | Send `{ challengeId, accountSignature, falconSignature, vault }`. Encode both signatures as lowercase hex. Use the exact encrypted envelope covered by the challenge or `null`. Returns `{ descriptor, revision, vault }`. |
-| `GET /falcon-wallets` | Lists up to 50 public descriptor/revision pairs in `wallets`. Continue after the last returned address with `?after=<address>`. |
-| `GET /falcon-wallets?address=<address>` | Returns the account's stored descriptor, revision and envelope for this deployment. A missing association returns 404. |
+| `POST /pqc-wallets/challenges` | Send `{ descriptor, enrollmentAlgorithm, expectedRevision, vaultDigest }`. `enrollmentAlgorithm` must be an active algorithm in `descriptor.keys`. Use `pqcVaultDigest(vault)` or `null`. Returns a challenge. A new challenge supersedes that session's previous one for this deployment. |
+| `PUT /pqc-wallets` | Send `{ challengeId, accountSignature, pqcSignature, vault }`. Both signatures are lowercase hex; `pqcSignature` is verified under `enrollmentAlgorithm`, and the server recomputes the Merkle tree and address via `kalvora.js/wallet`. Body limit is 128 KiB to accommodate `SLH_DSA_SHA2_256S` signatures and multi-key vaults. |
+| `GET /pqc-wallets` | Lists up to 50 public `{ descriptor, revision }` entries in `wallets` (`?after=<address>`). |
+| `GET /pqc-wallets?address=<address>` | Returns `{ descriptor, revision, vault }` for this deployment, or `404`. |
 
 Check the returned account UUID, service profile, chain ID, full descriptor,
 expiry, expected revision and envelope digest against the user's approved
-enrollment. Sign `falconEnrollmentMessage(challenge)` with the account's
-currently enrolled Falcon-1024 sign-in key. Use the Falcon worker's `sign-enrollment`
-operation for the second signature. These helpers are exported from
-`web2-ish-self-custody/chains/kalvora-falcon`. The service verifies both proofs,
-derives the address again, and consumes the challenge with a revision-checked
-write. A password rewrap uses the current revision and a freshly authorized
-challenge for the same descriptor. A saved envelope cannot be cleared by a
-subsequent descriptor-only request.
-
-To store an encrypted backup, unlock the exact envelope being submitted while
-making its Falcon proof. After a password rewrap, pass the replacement envelope
-and its new password or a retained recovery code.
+enrollment. Sign `pqcEnrollmentMessage(challenge)` with the account's
+currently enrolled Falcon-1024 sign-in key, and use the Multi-PQC worker's
+`sign-enrollment` operation (exported from `web2-ish-self-custody/chains/kalvora-pqc`)
+for `pqcSignature`.
 
 ```ts
-const falconSignature = await runFalconOperation({
+const pqcSignature = await runPqcOperation({
   operation: "sign-enrollment",
-  accountId, deploymentId, expected: enrolledDescriptor, challenge,
+  accountId, deploymentId, expected: enrolledDescriptor, algorithm: enrollmentAlgorithm, challenge,
   wallet: { accountId, vault: proposedVault, unlock: { recoveryCode } },
   enrollmentVault: proposedVault,
 });
 ```
 
-Keep the same locally backed-up wallet while a write is pending. Reconcile a
-dropped reply with the exact-address GET before requesting another challenge.
-Another signed-in device can download the envelope and verify its address with
-local unlock material. The host chooses a default wallet after that recovery
-check and chain registration. Setting `allowWrites: false` on the deployment
-keeps both read routes available during rollback.
-
-The service authenticates accounts with `signInFalcon1024ExternalSalt`. Its
-`wallets` response field and `IdentityWallet` type describe enrolled account
-keys. Registered Kalvora wallets have independent keys and a separate API.
-
-## Registered Kalvora Multi-PQC wallets
-
-Configure `pqcWallets: { deploymentId, storeVault: true }` alongside or instead
-of `falconWallets`, and run `service.migrate()`. Migration 18 creates
-`<p>_pqc_wallets` (accepting Base58 addresses of length `32..1554`) and
-`<p>_pqc_challenges`, leaving `<p>_falcon_wallets` and `<p>_falcon_challenges`
-untouched.
-
-| Method and route (under `/identity`) | Request and result |
-| --- | --- |
-| `POST /pqc-wallets/challenges` | Send `{ descriptor, enrollmentAlgorithm, expectedRevision, vaultDigest }`. `enrollmentAlgorithm` must be an active algorithm in `descriptor.keys`. Use `pqcVaultDigest(vault)` or `null`. |
-| `PUT /pqc-wallets` | Send `{ challengeId, accountSignature, pqcSignature, vault }`. Both signatures are lowercase hex; `pqcSignature` is verified under `enrollmentAlgorithm`, and the server recomputes the Merkle tree and address via `kalvora.js/wallet`. Body limit is 128 KiB to accommodate `SLH_DSA_SHA2_256S` signatures and multi-key vaults. |
-| `GET /pqc-wallets` | Lists up to 50 public `{ descriptor, revision }` entries in `wallets` (`?after=<address>`). |
-| `GET /pqc-wallets?address=<address>` | Returns `{ descriptor, revision, vault }` for this deployment, or `404`. |
+Setting `allowWrites: false` on the deployment keeps both read routes available
+during rollback. The service authenticates accounts with
+`signInFalcon1024ExternalSalt`. Its `wallets` response field and `IdentityWallet`
+type describe enrolled account keys. Registered Kalvora Multi-PQC wallets have
+independent keys and a separate API.
 
 Choose `service-deterministic` for a shared public salt or
 `per-account-deterministic` for a per-account salt supplied in the challenge's
@@ -1858,7 +1829,7 @@ type IdentityServiceConfig = {
   requireVerifiedEmail?: boolean;
   storeSessionClientHashes?: boolean;
   walletMode?: "service-deterministic" | "per-account-deterministic";
-  falconWallets?: { deploymentId: string; storeVault?: boolean; allowWrites?: boolean };
+  pqcWallets?: { deploymentId: string; storeVault?: boolean; allowWrites?: boolean };
   accountSecurity?: {
     signInKeyRotation?: boolean;
     recoveryKeys?: boolean;

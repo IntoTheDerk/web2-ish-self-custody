@@ -481,7 +481,9 @@ describe("migration 18, registered Multi-PQC wallets", () => {
   });
   const pqcMigrations = identityMigrations(pqcConfig);
 
-  it("emits migration 18 only when pqcWallets is configured", () => {
+  it("emits migration 18 only when pqcWallets is configured, and never emits removed migration 15", () => {
+    expect(migrations.find((candidate) => candidate.version === 15)).toBeUndefined();
+    expect(pqcMigrations.find((candidate) => candidate.version === 15)).toBeUndefined();
     expect(migrations.find((candidate) => candidate.version === 18)).toBeUndefined();
     const m18 = pqcMigrations.find((candidate) => candidate.version === 18);
     expect(m18?.name).toBe("registered-pqc-wallets");

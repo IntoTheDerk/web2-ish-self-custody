@@ -3,13 +3,19 @@ import {
   createWalletVaultWithRecoveryCodes, generateFalconRecoverySeed, openWalletVaultWithRecoveryCode,
   signInFalcon1024Codec, signInFalcon1024ExternalSalt, withAccountWallet, withFalconRecoveryKey,
 } from "web2-ish-self-custody";
-import { runFalconOperation } from "web2-ish-self-custody/chains/kalvora-falcon";
-import { prepareFalconTransaction, falconDraftProof } from "web2-ish-self-custody/chains/kalvora-intent";
+import { runPqcOperation } from "web2-ish-self-custody/chains/kalvora-pqc";
+import { preparePqcTransaction, pqcDraftProof } from "web2-ish-self-custody/chains/kalvora-pqc-intent";
 import { KALVORA_NATIVE_TOKEN, serializeTransaction } from "kalvora.js/native";
 import { buildWalletRegistration } from "kalvora.js/dist/src/wallet-registration/index.js";
 import { buildCoinTXN } from "kalvora.js/dist/src/coin-txn/transaction.js";
 import { deriveChainId } from "kalvora.js/dist/src/shared/network/chain-id.js";
 import { createSigningDraft } from "kalvora.js/dist/src/sign/draft.js";
+
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
 
 const accountId = "a62109ed-858b-42a9-a7cb-35180acd119f";
 // Public synthetic deployment and amounts fixed by the validator's --client-interop fixture.
@@ -49,14 +55,14 @@ window.falconTest = {
   },
   async enroll() {
     const password = new TextEncoder().encode("Browser test fixture credentials");
-    const { vault, recoveryCodes } = await runFalconOperation({
+    const { vault, recoveryCodes } = await runPqcOperation({
       operation: "create-vault", accountId, password, recoveryCodeCount: 1,
     });
     return { vault, recoveryCode: recoveryCodes[0] };
   },
   async cancel() {
     const controller = new AbortController();
-    const result = runFalconOperation({
+    const result = runPqcOperation({
       operation: "derive", applicationSecret: crypto.getRandomValues(new Uint8Array(32)),
     }, controller.signal);
     controller.abort();
@@ -66,24 +72,32 @@ window.falconTest = {
   async recoverAndPay({ vault, recoveryCode }) {
     const expected = vault.descriptor;
     const wallet = { accountId, vault, unlock: { recoveryCode } };
-    const owner = await runFalconOperation({ operation: "recover", wallet, expected });
-    const recipient = await runFalconOperation({
+    const owner = await runPqcOperation({ operation: "recover", wallet, expected });
+    const recipient = await runPqcOperation({
       operation: "derive", applicationSecret: crypto.getRandomValues(new Uint8Array(32)),
     });
+    const algorithm = owner.keys[0].algorithm;
     const registration = await buildWalletRegistration({
-      rawPublicKey: bs58.decode(owner.publicKey), variant: owner.variant, walletHash: owner.walletHash,
+      walletHash: owner.walletHash,
+      multiPqc: {
+        keys: owner.keys.map((key) => ({
+          algorithm: key.algorithm,
+          publicKey: bs58.decode(key.publicKey),
+          leafSalt: hexToBytes(key.leafSalt),
+        })),
+      },
     }, { nonce: 1, feeAmountParts: feeCap, grpcConfig });
     const token = { contractId: KALVORA_NATIVE_TOKEN, denomination: "1000000000" };
     const coin = await buildCoinTXN(
-      [{ publicKey: owner.address, nonce: 2, amount: "0.000000007" }],
+      [{ publicKey: owner.address, nonce: 2, amount: "0.000000007", signatureAlgorithm: algorithm }],
       [{ to: recipient.address, amount: "0.000000007" }], token.contractId, { baseFeeParts: feeCap },
       "", grpcConfig, { tokenInfoMap: new Map([[token.contractId, token]]) },
     );
     async function sign(transaction, role) {
-      const intent = prepareFalconTransaction(serializeTransaction(transaction), context, role);
-      const signature = await runFalconOperation({ operation: "sign-transaction", wallet, expected, intent });
+      const intent = preparePqcTransaction(serializeTransaction(transaction), context, role);
+      const proof = await runPqcOperation({ operation: "sign-transaction", algorithm, wallet, expected, intent });
       const draft = createSigningDraft(transaction, { context });
-      draft.attach(falconDraftProof(intent, expected, signature));
+      draft.attach(pqcDraftProof(intent, expected, proof));
       return serializeTransaction(draft.finalize()).data;
     }
     return { address: owner.address,

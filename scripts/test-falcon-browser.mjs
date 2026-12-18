@@ -44,7 +44,8 @@ try {
   assert.notEqual(recoveryId, accountBackup.publicKey);
   assert.equal(await first.evaluate(() => window.falconTest.cancel()), true);
   const backup = await first.evaluate(() => window.falconTest.enroll());
-  assert.equal(backup.vault.descriptor.variant, 2);
+  assert.equal(backup.vault.descriptor.scheme, "Kalvora Multi-PQC HD v1");
+  assert.equal(backup.vault.descriptor.keys[0].algorithm, 2);
   await first.close();
   const second = await browser.newPage();
   await second.goto(url);

@@ -279,14 +279,12 @@ export function resolveIdentityServiceConfig(
     );
   }
   const secondFactor = resolveSecondFactor(config.secondFactor);
-  const falcon = resolveWalletDeploymentOptions(config.falconWallets, "Falcon");
   const pqc = resolveWalletDeploymentOptions(config.pqcWallets, "Multi-PQC");
   const emailVerificationCodeFormat = resolveEmailVerificationCodeFormat(
     config.emailVerificationCodeFormat,
   );
   return Object.freeze({
     walletMode,
-    ...(falcon === undefined ? {} : { falconWallets: falcon }),
     ...(pqc === undefined ? {} : { pqcWallets: pqc }),
     serviceProfileId: config.serviceProfileId,
     profile,

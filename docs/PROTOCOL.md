@@ -165,57 +165,6 @@ secret = HKDF-Expand-SHA256( PRK, info, L = 32 )  =  HMAC-SHA256( PRK, info ‖ 
   application versions its labels itself (`example-secret-v1`), and a new label
   is a new, independent secret.
 
-## Registered Kalvora Falcon custody
-
-The `chains/kalvora-falcon` entry point uses SDK `0.0.2-alpha.1`. The deterministic
-recipe requests the existing profile's 32-byte application secret under the
-exact ASCII label `kalvora-falcon-hd-v2-v1`. Apply RFC 5869 HKDF-SHA-512 with
-that secret as input key material, empty salt and UTF-8 info
-`web2ish/kalvora/falcon-hd-v2/root/v1`. Read 64 output bytes. The random-root
-recipe generates 64 bytes directly from the browser CSPRNG. Both use
-`FalconKey.fromSeed` with scheme `Kalvora Falcon HD v2`, default index 0,
-padded Falcon-1024 (variant 2) and BLAKE3-256 (wallet hash 1). Every restore
-uses the recorded parameters. [Falcon-1024 wallet recovery vectors](../vectors/kalvora-falcon1024-hd-v2.json)
-
-The public descriptor includes the HD scheme, account index, variant, wallet
-hash, full Base58 public key including its header, and full Base58 address.
-Registration and Coin protobufs carry the decoded bytes. A different hash
-of the same public key identifies a separate wallet.
-
-The envelope format `web2ish-kalvora-falcon-vault-v1` stores the account UUID,
-source (`application-secret-v1` or `random-root-v1`), descriptor, encrypted root,
-password wrapper and 1–10 recovery slots. The random 32-byte data key encrypts
-the 64-byte root with AES-256-GCM. Each wrapper encrypts the same data key.
-Each box uses a fresh 12-byte IV and a 16-byte authentication tag. The password
-uses the existing vault password derivation with scrypt parameters
-`N=65536, r=8, p=1, dkLen=32`. Recovery slots use the existing normalized code
-format, individual 32-byte salts and HKDF-SHA-256 info
-`web2ish/kalvora/falcon-vault/recovery/v1`.
-
-For every box, additional authenticated data is the UTF-8 encoding of compact
-JSON for this ordered array. Integers are JSON numbers. Purpose is `root`,
-`password` or `recovery`. The final element is the slot's four-character hint
-for recovery and the empty string otherwise.
-
-```text
-[format, accountId, source, scheme, accountIndex, variant, walletHash, address, publicKey, purpose, hint]
-```
-
-Rewrap verifies the decrypted root against the independently enrolled descriptor
-before replacing the password wrapper. The HD recipe, envelope format and
-off-chain enrollment challenge each have their own identifier. Historical
-Ed25519 derivations, codecs and vault formats retain their original identifiers.
-
-The account key and the proposed chain-wallet key each sign the UTF-8 compact JSON encoding of the following ordered array. `vaultDigest` is `null` or the lowercase SHA-256 hex digest of the validated ciphertext envelope encoded as UTF-8 compact JSON with lexicographically sorted object keys.
-
-```text
-["web2ish-kalvora-falcon-enrollment-v1", serviceProfileId, accountId, deploymentId,
- scheme, accountIndex, variant, walletHash, address, publicKey, expectedRevision,
- vaultDigest, challengeId, expiresAt]
-```
-
-The server verifies the deployment, chain address and both proofs, then consumes the challenge and checks the expected revision before writing the descriptor and optional vault.
-
 ## Registered Kalvora Multi-PQC custody (`Kalvora Multi-PQC HD v1`)
 
 The `chains/kalvora-pqc` and `chains/kalvora-pqc-intent` entry points support all 9 Kalvora Milestone 1 PQC signature algorithms (`FN_DSA_512` `1` through `SLH_DSA_SHA2_256S` `9`) and Dynamic Salted Merkle Tree wallet addresses (`KAL_WALLET_V2`).
