@@ -61,7 +61,9 @@ try {
     // Optional output for the native validator's offline settlement and restart test.
     if (process.argv[2]) await writeFile(join(process.argv[2], name + ".pb"), bytes);
   }
-  console.log("Browser Falcon account derivation, signatures, backup, recovery, registration and Coin signing passed.");
+  const multisigPb = await second.evaluate(saved => window.falconTest.multisigRegister(saved), backup);
+  assert.ok(Buffer.from(multisigPb, "base64").length > 1280);
+  console.log("Browser Falcon account derivation, signatures, backup, recovery, registration, Coin and Multisig signing passed.");
 } finally {
   await browser?.close();
   if (server) await server.close();

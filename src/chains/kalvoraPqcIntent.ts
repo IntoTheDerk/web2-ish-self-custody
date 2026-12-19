@@ -4,19 +4,31 @@ import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import bs58 from "bs58";
 import { deserializeTransaction, isValidContractId, serializeTransaction, type SerializedTransaction } from "kalvora.js/native";
 import {
+  compareBytesUnsigned,
   deriveMerkleWalletAddress,
+  deriveMultisigAddressV2,
+  encodeCanonicalMultisigPolicy,
+  evaluateMultisigPolicy,
   isCanonicalPqcPublicKey,
   isSupportedKeyAlgorithm,
   isWalletAddressBytes,
+  MULTISIG_SALT_BYTES,
+  policyAllowsMultisigExpiry,
   verifyDirectKeyBinding,
   verifyPqcSignature,
   verifyWalletMerkleProof,
+  type MultisigPolicyInput,
 } from "kalvora.js/wallet";
 import {
   type ActivateWalletKeyTXN,
+  type BaseTXN,
   type CoinTXN,
   type DirectKeyBinding,
+  type MultisigPolicy,
+  type MultisigSignature,
+  type MultisigWalletRegistration,
   type PublicKey,
+  type UpdateMultisigTXN,
   type UpdateWalletKeysTXN,
   UpdateWalletKeysTXNSchema,
   type WalletRegistration,
@@ -28,11 +40,14 @@ import { assertTransactionTimeWindow } from "kalvora.js/dist/src/shared/tx/expir
 import type {
   PqcDirectKeyBindingProof,
   PqcDirectKeyBindingRequest,
+  PqcMultisigContribution,
   PqcTransactionSignature,
 } from "./kalvoraPqc.js";
 import {
+  decodePqcAddress,
   isPqcWalletHash,
   parsePqcWalletDescriptor,
+  pqcSignatureByteLength,
   type PqcWalletDescriptor,
   type SupportedKeyAlgorithm,
 } from "./kalvoraPqcFormat.js";
@@ -41,8 +56,15 @@ export type PqcTransactionRole =
   | { kind: "register" }
   | { kind: "sponsor-registration" }
   | { kind: "activate-key" }
+  | { kind: "sponsor-activate-key" }
   | { kind: "update-keys" }
-  | { kind: "pay"; inputSlot: number };
+  | { kind: "sponsor-update-keys"; ownerPublicKey?: string }
+  | { kind: "multisig-register" }
+  | { kind: "sponsor-multisig-registration" }
+  | { kind: "multisig-update"; currentPolicy?: MultisigPolicyInput }
+  | { kind: "sponsor-multisig-update"; currentPolicy?: MultisigPolicyInput }
+  | { kind: "pay"; inputSlot: number }
+  | { kind: "multisig-pay"; inputSlot: number; policy?: MultisigPolicyInput };
 
 type PendingDirectBinding = Readonly<{
   section: "addKeys" | "rotateKeys";
@@ -56,17 +78,31 @@ type PendingDirectBinding = Readonly<{
   baseNonce: bigint;
 }>;
 
+const isMultisigMemberRole = (kind: PqcTransactionRole["kind"]): boolean =>
+  kind === "multisig-register" || kind === "multisig-update" || kind === "multisig-pay";
+
 function walletAddress(bytes?: Uint8Array): string {
   if (!bytes || !isWalletAddressBytes(bytes)) throw new Error("Expected a canonical Kalvora wallet address");
   return bs58.encode(bytes);
 }
 
-function authorizer(key?: PublicKey): string {
+function assertBasePublicKeyEnvelope(key?: PublicKey): Uint8Array {
   if (!key || key.single.length || key.multi || key.smartContractAuth !== undefined ||
-      key.governanceAuth !== undefined || key.parentContract !== undefined || key.witnesses.length) {
-    throw new Error("Expected a single registered wallet authorizer");
+      key.governanceAuth !== undefined || key.parentContract !== undefined) {
+    throw new Error("Expected a registered Kalvora wallet authorizer");
   }
-  return walletAddress(key.walletAddress);
+  if (!key.walletAddress || !isWalletAddressBytes(key.walletAddress)) {
+    throw new Error("Expected a canonical Kalvora wallet address");
+  }
+  return key.walletAddress;
+}
+
+function authorizer(key?: PublicKey): string {
+  const raw = assertBasePublicKeyEnvelope(key);
+  if (key!.multisigSignatures.length) {
+    throw new Error("Expected a single 0x04 registered wallet authorizer");
+  }
+  return bs58.encode(raw);
 }
 
 function rejectUnknownFields(value: unknown): void {
@@ -84,6 +120,99 @@ function amountParts(value: string): bigint {
 
 function isNonZero32Bytes(value?: Uint8Array): value is Uint8Array {
   return value instanceof Uint8Array && value.length === 32 && value.some((byte) => byte !== 0);
+}
+
+function assertValidExpiresAt(base: BaseTXN): { seconds: string; nanos: number } | null {
+  const exp = base.expiresAt;
+  if (!exp) return null;
+  const ts = base.timestamp!;
+  if (exp.seconds < 0n || !Number.isInteger(exp.nanos) || exp.nanos < 0 || exp.nanos > 999_999_999) {
+    throw new Error("Invalid BaseTXN expiresAt timestamp");
+  }
+  if (exp.seconds < ts.seconds || (exp.seconds === ts.seconds && exp.nanos < ts.nanos)) {
+    throw new Error("BaseTXN expiresAt must not precede base.timestamp");
+  }
+  return { seconds: exp.seconds.toString(), nanos: exp.nanos };
+}
+
+function reviewPolicyInput(policy: MultisigPolicyInput) {
+  for (const tier of policy.tiers) {
+    for (const addr of tier.memberAddresses) {
+      if (!isWalletAddressBytes(addr)) {
+        throw new Error("MultisigPolicy member address is not a canonical wallet address");
+      }
+    }
+  }
+  const canonicalBytes = encodeCanonicalMultisigPolicy(policy);
+  const tiers = [...policy.tiers]
+    .sort((a, b) => a.tierId - b.tierId)
+    .map((tier) => ({
+      tierId: tier.tierId,
+      members: [...tier.memberAddresses].sort(compareBytesUnsigned).map((addr) => bs58.encode(addr)),
+    }));
+  const combinations = policy.combinations.map((combo) => ({
+    requirements: [...combo.requirements]
+      .sort((a, b) => a.tierId - b.tierId)
+      .map((req) => ({ tierId: req.tierId, required: req.required })),
+  }));
+  return { canonicalHex: bytesToHex(canonicalBytes), tiers, combinations };
+}
+
+function reviewProtoMultisigPolicy(proto?: MultisigPolicy) {
+  if (!proto) throw new Error("Expected a MultisigPolicy");
+  const policyInput: MultisigPolicyInput = {
+    tiers: proto.tiers.map((tier) => ({
+      tierId: tier.tierId,
+      memberAddresses: tier.memberAddresses.map((addr) => addr),
+    })),
+    combinations: proto.combinations.map((combo) => ({
+      requirements: combo.requirements.map((req) => ({
+        tierId: req.tierId,
+        required: req.required,
+      })),
+    })),
+  };
+  return { policyInput, ...reviewPolicyInput(policyInput) };
+}
+
+function inspectMultisigSignatures(sigs: readonly MultisigSignature[]) {
+  if (sigs.length === 0) {
+    throw new Error("Expected at least one MultisigSignature");
+  }
+  const rawAddresses: Uint8Array[] = [];
+  const summary: { walletAddress: string; signatureAlgorithm: SupportedKeyAlgorithm; signatureLength: number }[] = [];
+  for (let i = 0; i < sigs.length; i += 1) {
+    const entry = sigs[i]!;
+    if (!isWalletAddressBytes(entry.walletAddress)) {
+      throw new Error("MultisigSignature walletAddress is not a canonical wallet address");
+    }
+    if (i > 0 && compareBytesUnsigned(sigs[i - 1]!.walletAddress, entry.walletAddress) >= 0) {
+      throw new Error("MultisigSignature entries must be strictly sorted ascending by raw walletAddress with no duplicates");
+    }
+    if (!isSupportedKeyAlgorithm(entry.signatureAlgorithm)) {
+      throw new Error("MultisigSignature requires a supported PQC signatureAlgorithm (1..9)");
+    }
+    if (entry.signature.length !== pqcSignatureByteLength(entry.signatureAlgorithm)) {
+      throw new Error("MultisigSignature has invalid canonical signature length");
+    }
+    rawAddresses.push(entry.walletAddress);
+    summary.push({
+      walletAddress: bs58.encode(entry.walletAddress),
+      signatureAlgorithm: entry.signatureAlgorithm,
+      signatureLength: entry.signature.length,
+    });
+  }
+  return { rawAddresses, summary };
+}
+
+function reviewSponsorHeader(base: BaseTXN, owner: string) {
+  const payer = base.feePayer;
+  if (!payer || payer.signature.length || payer.nonce <= 0n || !isSupportedKeyAlgorithm(payer.signatureAlgorithm)) {
+    throw new Error("Expected an unsigned FeePayer sponsor with positive nonce and supported signatureAlgorithm");
+  }
+  const sponsor = authorizer(payer.publicKey);
+  if (sponsor === owner) throw new Error("Sponsor must differ from the owner");
+  return { sponsor, payer };
 }
 
 function reviewDirectBinding(
@@ -170,6 +299,8 @@ function inspect(
   if (envelope.type !== "kal_txn.WalletRegistration" &&
       envelope.type !== "kal_txn.ActivateWalletKeyTXN" &&
       envelope.type !== "kal_txn.UpdateWalletKeysTXN" &&
+      envelope.type !== "kal_txn.MultisigWalletRegistration" &&
+      envelope.type !== "kal_txn.UpdateMultisigTXN" &&
       envelope.type !== "kal_txn.CoinTXN") {
     throw new Error("Unsupported Multi-PQC transaction type");
   }
@@ -177,21 +308,26 @@ function inspect(
     | WalletRegistration
     | ActivateWalletKeyTXN
     | UpdateWalletKeysTXN
+    | MultisigWalletRegistration
+    | UpdateMultisigTXN
     | CoinTXN;
   if (serializeTransaction(tx).data !== envelope.data) throw new Error("Expected canonical protobuf encoding");
   rejectUnknownFields(tx);
   const base = tx.base;
-  if (!base?.timestamp || base.expiresAt || base.hash !== undefined) {
-    throw new Error("Invalid single-wallet Multi-PQC transaction envelope");
+  if (!base?.timestamp || base.hash !== undefined) {
+    throw new Error("Invalid Multi-PQC transaction envelope");
   }
+  const expiresAtSummary = assertValidExpiresAt(base);
   assertTransactionTimeWindow(base, new Date(), context);
   amountParts(base.feeAmount);
   if (base.interfaceFee !== undefined) amountParts(base.interfaceFee);
-  const owner = authorizer(base.publicKey);
+  const rawOwnerAddress = assertBasePublicKeyEnvelope(base.publicKey);
+  const owner = bs58.encode(rawOwnerAddress);
   const terms = {
     chainId: bytesToHex(base.chainId),
     owner,
     timestamp: { seconds: base.timestamp.seconds.toString(), nanos: base.timestamp.nanos },
+    expiresAt: expiresAtSummary,
     nonce: base.nonce.toString(),
     feeAmount: base.feeAmount,
     feeId: base.feeId,
@@ -203,9 +339,11 @@ function inspect(
   };
 
   if (tx.$typeName === "kal_txn.WalletRegistration") {
+    if (base.expiresAt) throw new Error("WalletRegistration cannot carry BaseTXN.expiresAt");
     if (role.kind !== "register" && role.kind !== "sponsor-registration") {
       throw new Error("Expected registration role");
     }
+    authorizer(base.publicKey);
     if (base.nonce !== 1n || tx.identity.case !== "multiPqc") {
       throw new Error("Expected fresh Multi-PQC registration");
     }
@@ -248,18 +386,13 @@ function inspect(
       },
     };
     if (role.kind === "sponsor-registration") {
-      const payer = base.feePayer;
-      if (!payer || payer.signature.length || payer.nonce <= 0n ||
-          !isSupportedKeyAlgorithm(payer.signatureAlgorithm) ||
-          !base.signature || !verifyPqcSignature(initialKey.algorithm, initialKey.rawPublicKey, ownerBytes, base.signature)) {
+      const { sponsor, payer } = reviewSponsorHeader(base, owner);
+      if (!base.signature || !verifyPqcSignature(initialKey.algorithm, initialKey.rawPublicKey, ownerBytes, base.signature)) {
         throw new Error("Expected a valid owner proof before sponsoring Multi-PQC registration");
       }
-      const sponsor = authorizer(payer.publicKey);
-      if (sponsor === owner) throw new Error("Sponsor must differ from the owner");
-      const bytes = getSponsorSigningBytes(tx, context);
       return {
         tx,
-        bytes,
+        bytes: getSponsorSigningBytes(tx, context),
         signer: sponsor,
         algorithm: payer.signatureAlgorithm as SupportedKeyAlgorithm,
         pendingBindings: [] as readonly PendingDirectBinding[],
@@ -286,9 +419,13 @@ function inspect(
   }
 
   if (tx.$typeName === "kal_txn.ActivateWalletKeyTXN") {
-    if (role.kind !== "activate-key") throw new Error("Expected activate-key role");
-    if (base.signature !== undefined || base.feePayer || base.nonce <= 0n) {
-      throw new Error("Expected unsigned Multi-PQC key activation with positive nonce");
+    if (base.expiresAt) throw new Error("ActivateWalletKeyTXN cannot carry BaseTXN.expiresAt");
+    if (role.kind !== "activate-key" && role.kind !== "sponsor-activate-key") {
+      throw new Error("Expected activate-key or sponsor-activate-key role");
+    }
+    authorizer(base.publicKey);
+    if (base.nonce <= 0n) {
+      throw new Error("Expected positive nonce for Multi-PQC key activation");
     }
     const key = tx.key;
     if (!key || !isSupportedKeyAlgorithm(key.algorithm) || !isCanonicalPqcPublicKey(key.algorithm, key.rawPublicKey)) {
@@ -302,31 +439,58 @@ function inspect(
         tx.merkleProof.some((sibling) => sibling.length !== 32)) {
       throw new Error("Invalid ActivateWalletKeyTXN Merkle proof metadata");
     }
-    const bytes = getTransactionSigningBytes(tx, context);
+    const ownerBytes = getTransactionSigningBytes(tx, context);
+    const activation = {
+      ...terms,
+      key: {
+        algorithm: key.algorithm,
+        publicKey: bs58.encode(key.rawPublicKey),
+        leafSalt: bytesToHex(tx.leafSalt),
+        leafIndex: tx.leafIndex,
+      },
+      merkleProof: tx.merkleProof.map(bytesToHex),
+    };
+    if (role.kind === "sponsor-activate-key") {
+      const { sponsor, payer } = reviewSponsorHeader(base, owner);
+      if (!base.signature || !verifyPqcSignature(key.algorithm, key.rawPublicKey, ownerBytes, base.signature)) {
+        throw new Error("Expected a valid owner proof before sponsoring ActivateWalletKeyTXN");
+      }
+      return {
+        tx,
+        bytes: getSponsorSigningBytes(tx, context),
+        signer: sponsor,
+        algorithm: payer.signatureAlgorithm as SupportedKeyAlgorithm,
+        pendingBindings: [] as readonly PendingDirectBinding[],
+        review: {
+          ...activation,
+          kind: role.kind,
+          sponsor,
+          sponsorNonce: payer.nonce.toString(),
+          sponsorAlgorithm: payer.signatureAlgorithm,
+        },
+      };
+    }
+    if (base.signature !== undefined || base.feePayer) {
+      throw new Error("Expected unsigned Multi-PQC key activation");
+    }
     return {
       tx,
-      bytes,
+      bytes: ownerBytes,
       signer: owner,
       algorithm: key.algorithm as SupportedKeyAlgorithm,
       pendingBindings: [] as readonly PendingDirectBinding[],
-      review: {
-        ...terms,
-        kind: role.kind,
-        key: {
-          algorithm: key.algorithm,
-          publicKey: bs58.encode(key.rawPublicKey),
-          leafSalt: bytesToHex(tx.leafSalt),
-          leafIndex: tx.leafIndex,
-        },
-        merkleProof: tx.merkleProof.map(bytesToHex),
-      },
+      review: { ...activation, kind: role.kind },
     };
   }
 
   if (tx.$typeName === "kal_txn.UpdateWalletKeysTXN") {
-    if (role.kind !== "update-keys") throw new Error("Expected update-keys role");
-    if (base.signature !== undefined || base.feePayer || base.nonce <= 0n) {
-      throw new Error("Expected unsigned Multi-PQC key update with positive nonce");
+    if (base.expiresAt) throw new Error("UpdateWalletKeysTXN cannot carry BaseTXN.expiresAt");
+    if (role.kind !== "update-keys" && role.kind !== "sponsor-update-keys") {
+      throw new Error("Expected update-keys or sponsor-update-keys role");
+    }
+    authorizer(base.publicKey);
+    if (base.nonce <= 0n) {
+      throw new Error("Expected positive nonce for Multi-PQC key update");
     }
     if (!isSupportedKeyAlgorithm(base.signatureAlgorithm)) {
       throw new Error("UpdateWalletKeysTXN requires a supported base.signatureAlgorithm");
@@ -342,24 +506,20 @@ function inspect(
         tx.addKeys.length === 0 && tx.rotateKeys.length === 0 && tx.removeAlgorithms.length === 0) {
       throw new Error("UpdateWalletKeysTXN must request at least one mutation");
     }
-    const rawWalletAddress = base.publicKey?.walletAddress;
-    if (!rawWalletAddress) {
-      throw new Error("UpdateWalletKeysTXN requires base.publicKey.walletAddress");
-    }
     const seenAlgorithms = new Set<number>();
     const pendingBindings: PendingDirectBinding[] = [];
-    const allowPending = options.allowPendingDirectBindings === true;
+    const allowPending = role.kind === "update-keys" && options.allowPendingDirectBindings === true;
 
     const addKeys = tx.addKeys.map((binding, index) => {
       const reviewed = reviewDirectBinding(
-        binding, "addKeys", index, seenAlgorithms, base.chainId, rawWalletAddress, base.nonce, allowPending,
+        binding, "addKeys", index, seenAlgorithms, base.chainId, rawOwnerAddress, base.nonce, allowPending,
       );
       if (reviewed.pending) pendingBindings.push(reviewed.pending);
       return reviewed.summary;
     });
     const rotateKeys = tx.rotateKeys.map((binding, index) => {
       const reviewed = reviewDirectBinding(
-        binding, "rotateKeys", index, seenAlgorithms, base.chainId, rawWalletAddress, base.nonce, allowPending,
+        binding, "rotateKeys", index, seenAlgorithms, base.chainId, rawOwnerAddress, base.nonce, allowPending,
       );
       if (reviewed.pending) pendingBindings.push(reviewed.pending);
       return reviewed.summary;
@@ -375,29 +535,202 @@ function inspect(
       return algo;
     });
 
-    const bytes = getTransactionSigningBytes(tx, context);
+    const ownerBytes = getTransactionSigningBytes(tx, context);
+    const updateSummary = {
+      ...terms,
+      signatureAlgorithm: base.signatureAlgorithm,
+      newMerkleRoot: tx.newMerkleRoot === undefined ? null : bytesToHex(tx.newMerkleRoot),
+      clearMerkleRoot: tx.clearMerkleRoot,
+      addKeys,
+      rotateKeys,
+      removeAlgorithms,
+    };
+    if (role.kind === "sponsor-update-keys") {
+      const { sponsor, payer } = reviewSponsorHeader(base, owner);
+      const ownerAlgo = base.signatureAlgorithm as SupportedKeyAlgorithm;
+      if (!base.signature || base.signature.length !== pqcSignatureByteLength(ownerAlgo)) {
+        throw new Error("Expected a valid owner signature before sponsoring UpdateWalletKeysTXN");
+      }
+      if (role.ownerPublicKey !== undefined) {
+        const ownerRawPk = bs58.decode(role.ownerPublicKey);
+        if (!isCanonicalPqcPublicKey(ownerAlgo, ownerRawPk) ||
+            !verifyPqcSignature(ownerAlgo, ownerRawPk, ownerBytes, base.signature)) {
+          throw new Error("Owner signature failed verification for sponsored UpdateWalletKeysTXN");
+        }
+      }
+      return {
+        tx,
+        bytes: getSponsorSigningBytes(tx, context),
+        signer: sponsor,
+        algorithm: payer.signatureAlgorithm as SupportedKeyAlgorithm,
+        pendingBindings: [] as readonly PendingDirectBinding[],
+        review: {
+          ...updateSummary,
+          kind: role.kind,
+          sponsor,
+          sponsorNonce: payer.nonce.toString(),
+          sponsorAlgorithm: payer.signatureAlgorithm,
+        },
+      };
+    }
+    if (base.signature !== undefined || base.feePayer) {
+      throw new Error("Expected unsigned Multi-PQC key update");
+    }
     return {
       tx,
-      bytes,
+      bytes: ownerBytes,
       signer: owner,
       algorithm: base.signatureAlgorithm as SupportedKeyAlgorithm,
       pendingBindings,
-      review: {
-        ...terms,
-        kind: role.kind,
-        signatureAlgorithm: base.signatureAlgorithm,
-        newMerkleRoot: tx.newMerkleRoot === undefined ? null : bytesToHex(tx.newMerkleRoot),
-        clearMerkleRoot: tx.clearMerkleRoot,
-        addKeys,
-        rotateKeys,
-        removeAlgorithms,
+      review: { ...updateSummary, kind: role.kind },
+    };
+  }
+
+  if (tx.$typeName === "kal_txn.MultisigWalletRegistration") {
+    if (role.kind !== "multisig-register" && role.kind !== "sponsor-multisig-registration") {
+      throw new Error("Expected multisig-register or sponsor-multisig-registration role");
+    }
+    if (base.nonce !== 1n || base.signatureAlgorithm !== 0 || base.signature !== undefined) {
+      throw new Error("Expected fresh 0x05 MultisigWalletRegistration with nonce 1 and KEY_ALGO_UNSPECIFIED");
+    }
+    if (!isPqcWalletHash(tx.walletHash) || tx.salt.length !== MULTISIG_SALT_BYTES) {
+      throw new Error("MultisigWalletRegistration requires valid walletHash (1..11) and 32-byte salt");
+    }
+    const { policyInput, canonicalHex, tiers, combinations } = reviewProtoMultisigPolicy(tx.policy);
+    if (walletAddress(deriveMultisigAddressV2(policyInput, tx.salt, tx.walletHash)) !== owner) {
+      throw new Error("MultisigWalletRegistration policy, salt, and walletHash do not derive the owner address");
+    }
+    const ownerBytes = getTransactionSigningBytes(tx, context);
+    const registration = {
+      ...terms,
+      walletHash: tx.walletHash,
+      salt: bytesToHex(tx.salt),
+      canonicalPolicyHex: canonicalHex,
+      policy: { tiers, combinations },
+    };
+    if (role.kind === "sponsor-multisig-registration") {
+      const sigs = inspectMultisigSignatures(base.publicKey!.multisigSignatures);
+      const evaluation = evaluateMultisigPolicy(policyInput, sigs.rawAddresses);
+      if (!evaluation.satisfied) {
+        throw new Error("MultisigWalletRegistration signatures do not satisfy any policy combination");
+      }
+      if (base.expiresAt && !evaluation.qualifiesForExpiry) {
+        throw new Error("BaseTXN.expiresAt requires >= 2 valid signers and a satisfied >= 2-signer combination (M6b)");
+      }
+      const { sponsor, payer } = reviewSponsorHeader(base, owner);
+      return {
+        tx,
+        bytes: getSponsorSigningBytes(tx, context),
+        signer: sponsor,
+        algorithm: payer.signatureAlgorithm as SupportedKeyAlgorithm,
+        pendingBindings: [] as readonly PendingDirectBinding[],
+        review: {
+          ...registration,
+          kind: role.kind,
+          multisigSignatures: sigs.summary,
+          sponsor,
+          sponsorNonce: payer.nonce.toString(),
+          sponsorAlgorithm: payer.signatureAlgorithm,
+        },
+      };
+    }
+    if (base.publicKey!.multisigSignatures.length || base.feePayer) {
+      throw new Error("Expected unsigned MultisigWalletRegistration draft");
+    }
+    if (base.expiresAt && !policyAllowsMultisigExpiry(policyInput)) {
+      throw new Error("MultisigPolicy has no >= 2-signer combination eligible for BaseTXN.expiresAt (M6b)");
+    }
+    return {
+      tx,
+      bytes: ownerBytes,
+      signer: owner,
+      algorithm: 0 as const,
+      policy: policyInput,
+      pendingBindings: [] as readonly PendingDirectBinding[],
+      review: { ...registration, kind: role.kind },
+    };
+  }
+
+  if (tx.$typeName === "kal_txn.UpdateMultisigTXN") {
+    if (role.kind !== "multisig-update" && role.kind !== "sponsor-multisig-update") {
+      throw new Error("Expected multisig-update or sponsor-multisig-update role");
+    }
+    if (base.nonce <= 0n || base.signatureAlgorithm !== 0 || base.signature !== undefined) {
+      throw new Error("Expected 0x05 UpdateMultisigTXN with positive nonce and KEY_ALGO_UNSPECIFIED");
+    }
+    const nextPolicy = reviewProtoMultisigPolicy(tx.policy);
+    const currentPolicySummary = role.currentPolicy ? reviewPolicyInput(role.currentPolicy) : null;
+    if (base.expiresAt) {
+      if (!role.currentPolicy) {
+        throw new Error("Explicit BaseTXN.expiresAt on UpdateMultisigTXN requires role.currentPolicy to verify M6b eligibility");
+      }
+      if (!policyAllowsMultisigExpiry(role.currentPolicy)) {
+        throw new Error("Current MultisigPolicy has no >= 2-signer combination eligible for BaseTXN.expiresAt (M6b)");
+      }
+    }
+    const ownerBytes = getTransactionSigningBytes(tx, context);
+    const update = {
+      ...terms,
+      newPolicy: {
+        canonicalPolicyHex: nextPolicy.canonicalHex,
+        tiers: nextPolicy.tiers,
+        combinations: nextPolicy.combinations,
       },
+      ...(currentPolicySummary === null ? {} : {
+        currentPolicy: {
+          canonicalPolicyHex: currentPolicySummary.canonicalHex,
+          tiers: currentPolicySummary.tiers,
+          combinations: currentPolicySummary.combinations,
+        },
+      }),
+    };
+    if (role.kind === "sponsor-multisig-update") {
+      const sigs = inspectMultisigSignatures(base.publicKey!.multisigSignatures);
+      if (role.currentPolicy) {
+        const evaluation = evaluateMultisigPolicy(role.currentPolicy, sigs.rawAddresses);
+        if (!evaluation.satisfied) {
+          throw new Error("UpdateMultisigTXN signatures do not satisfy the current policy");
+        }
+        if (base.expiresAt && !evaluation.qualifiesForExpiry) {
+          throw new Error("BaseTXN.expiresAt requires >= 2 valid signers and a satisfied >= 2-signer combination (M6b)");
+        }
+      }
+      const { sponsor, payer } = reviewSponsorHeader(base, owner);
+      return {
+        tx,
+        bytes: getSponsorSigningBytes(tx, context),
+        signer: sponsor,
+        algorithm: payer.signatureAlgorithm as SupportedKeyAlgorithm,
+        pendingBindings: [] as readonly PendingDirectBinding[],
+        review: {
+          ...update,
+          kind: role.kind,
+          multisigSignatures: sigs.summary,
+          sponsor,
+          sponsorNonce: payer.nonce.toString(),
+          sponsorAlgorithm: payer.signatureAlgorithm,
+        },
+      };
+    }
+    if (base.publicKey!.multisigSignatures.length || base.feePayer) {
+      throw new Error("Expected unsigned UpdateMultisigTXN draft");
+    }
+    return {
+      tx,
+      bytes: ownerBytes,
+      signer: owner,
+      algorithm: 0 as const,
+      ...(role.currentPolicy ? { policy: role.currentPolicy } : {}),
+      pendingBindings: [] as readonly PendingDirectBinding[],
+      review: { ...update, kind: role.kind },
     };
   }
 
   const auth = tx.auth;
-  if (role.kind !== "pay" || !Number.isSafeInteger(role.inputSlot) || !auth ||
-      base.signature !== undefined || base.feePayer || auth.signature.length || auth.allowanceAddress.length ||
+  if ((role.kind !== "pay" && role.kind !== "multisig-pay") ||
+      !Number.isSafeInteger(role.inputSlot) || !auth ||
+      base.signature !== undefined || base.publicKey!.multisigSignatures.length > 0 ||
+      base.feePayer || auth.signature.length || auth.allowanceAddress.length ||
       auth.allowanceNonce.length || !tx.outputTransfers.length || !auth.publicKey[role.inputSlot]) {
     throw new Error("Expected an unsigned wallet payment with a selected input");
   }
@@ -406,15 +739,28 @@ function inspect(
       auth.signatureAlgorithm.length !== tx.inputTransfers.length) {
     throw new Error("Expected one authorization key, nonce, and signatureAlgorithm for every reviewed Coin input");
   }
-  if (auth.signatureAlgorithm.some((algo) => !isSupportedKeyAlgorithm(algo))) {
-    throw new Error("Expected a supported signatureAlgorithm for every reviewed Coin input");
+  let hasMultisigInput = false;
+  for (let i = 0; i < auth.publicKey.length; i += 1) {
+    const algo = auth.signatureAlgorithm[i]!;
+    if (algo === 0) {
+      hasMultisigInput = true;
+    } else if (!isSupportedKeyAlgorithm(algo)) {
+      throw new Error("Expected signatureAlgorithm 0 (multisig) or 1..9 for every reviewed Coin input");
+    }
+    assertBasePublicKeyEnvelope(auth.publicKey[i]);
+    if (auth.publicKey[i]!.multisigSignatures.length) {
+      throw new Error("Expected unsigned Coin input authorizer");
+    }
+  }
+  if (base.expiresAt && !hasMultisigInput) {
+    throw new Error("CoinTXN without a 0x05 multisig input cannot carry BaseTXN.expiresAt (M6b)");
   }
   const paymentBytes = getTransactionSigningBytes(tx, context);
   const inputs = tx.inputTransfers.map((input, index) => {
     if (input.index !== BigInt(index) || !auth.nonce[index]) throw new Error("Invalid Coin input index or nonce");
     return {
       address: authorizer(auth.publicKey[index]),
-      algorithm: auth.signatureAlgorithm[index] as SupportedKeyAlgorithm,
+      algorithm: auth.signatureAlgorithm[index]!,
       nonce: auth.nonce[index].toString(),
       amount: input.amount,
       feePercent: input.feePercent,
@@ -423,6 +769,23 @@ function inspect(
   });
   const selectedInput = inputs[role.inputSlot];
   if (!selectedInput || inputs[0]?.address !== owner) throw new Error("Invalid Coin owner or signer");
+  if (role.kind === "pay" && !isSupportedKeyAlgorithm(selectedInput.algorithm)) {
+    throw new Error("Selected Coin pay input must specify a supported 0x04 KeyAlgorithm (1..9)");
+  }
+  let reviewedPolicySummary: ReturnType<typeof reviewPolicyInput> | null = null;
+  if (role.kind === "multisig-pay") {
+    if (selectedInput.algorithm !== 0) {
+      throw new Error("Selected Coin multisig-pay input must have auth.signatureAlgorithm[inputSlot] === 0");
+    }
+    if (role.policy) {
+      reviewedPolicySummary = reviewPolicyInput(role.policy);
+      if (base.expiresAt && !policyAllowsMultisigExpiry(role.policy)) {
+        throw new Error("MultisigPolicy has no >= 2-signer combination eligible for BaseTXN.expiresAt (M6b)");
+      }
+    } else if (base.expiresAt) {
+      throw new Error("Explicit BaseTXN.expiresAt on multisig-pay requires role.policy to verify M6b eligibility");
+    }
+  }
   if ((tx.contractFeeAmount === undefined) !== (tx.contractFeeId === undefined) ||
       (tx.contractFeeId !== undefined && !isValidContractId(tx.contractFeeId))) {
     throw new Error("A Coin contract fee requires both a cap and a valid fee instrument");
@@ -442,7 +805,8 @@ function inspect(
     tx,
     bytes: paymentBytes,
     signer: selectedInput.address,
-    algorithm: selectedInput.algorithm,
+    algorithm: selectedInput.algorithm === 0 ? (0 as const) : (selectedInput.algorithm as SupportedKeyAlgorithm),
+    ...(role.kind === "multisig-pay" && role.policy ? { policy: role.policy } : {}),
     pendingBindings: [] as readonly PendingDirectBinding[],
     review: {
       ...terms,
@@ -457,6 +821,13 @@ function inspect(
       })),
       contractFeeId: tx.contractFeeId ?? null,
       contractFeeAmount: tx.contractFeeAmount ?? null,
+      ...(reviewedPolicySummary === null ? {} : {
+        policy: {
+          canonicalPolicyHex: reviewedPolicySummary.canonicalHex,
+          tiers: reviewedPolicySummary.tiers,
+          combinations: reviewedPolicySummary.combinations,
+        },
+      }),
     },
   };
 }
@@ -488,6 +859,9 @@ function assertSignerMatchesReviewedIntent(
   algorithm: SupportedKeyAlgorithm,
   allowPendingDirectBindings: boolean,
 ) {
+  if (isMultisigMemberRole(intent.role.kind)) {
+    throw new Error("Use sign-multisig / validatedPqcMultisigBytes for 0x05 multisig intents");
+  }
   const descriptor = parsePqcWalletDescriptor(signer);
   const signerKey = descriptor.keys.find((entry) => entry.algorithm === algorithm);
   if (!signerKey) {
@@ -623,6 +997,32 @@ export function validatedPqcTransactionBytes(
   return result.bytes;
 }
 
+/** Re-validates a reviewed 0x05 multisig intent and returns the exact canonical signing preimage. */
+export function validatedPqcMultisigBytes(
+  intent: ReviewedPqcTransaction,
+  signer: PqcWalletDescriptor,
+  algorithm: SupportedKeyAlgorithm,
+): Uint8Array {
+  if (!isMultisigMemberRole(intent.role.kind)) {
+    throw new Error("Expected a 0x05 multisig transaction role");
+  }
+  const descriptor = parsePqcWalletDescriptor(signer);
+  if (!descriptor.keys.some((entry) => entry.algorithm === algorithm)) {
+    throw new Error("The selected signing algorithm is not in the enrolled Multi-PQC descriptor");
+  }
+  const result = inspect(intent.transaction, intent.context, intent.role);
+  if (result.algorithm !== 0 ||
+      intent.signingDigest !== bytesToHex(sha256(result.bytes)) ||
+      JSON.stringify(intent.review) !== JSON.stringify(result.review)) {
+    throw new Error("Transaction differs from the reviewed 0x05 multisig intent");
+  }
+  const policy = "policy" in result ? result.policy : undefined;
+  if (policy && !policy.tiers.some((tier) => tier.memberAddresses.some((addr) => bs58.encode(addr) === descriptor.address))) {
+    throw new Error("Multi-PQC wallet is not a member of the reviewed multisig policy");
+  }
+  return result.bytes;
+}
+
 /** Apply worker-signed DirectKeyBinding ownership signatures to a reviewed UpdateWalletKeysTXN envelope. */
 export function applyPqcDirectBindings(
   intent: ReviewedPqcTransaction,
@@ -637,15 +1037,22 @@ export function applyPqcDirectBindings(
   return serializeTransaction(tx);
 }
 
-/** For SDK SigningDraft.attach(). Registration sponsors countersign after the owner's proof. */
+/** For SDK SigningDraft.attach() on single 0x04 or FeePayer transactions. Registration sponsors countersign after the owner's proof. */
 export function pqcDraftProof(
   intent: ReviewedPqcTransaction,
   signer: PqcWalletDescriptor,
   proof: PqcTransactionSignature | Uint8Array,
   explicitAlgorithm?: SupportedKeyAlgorithm,
 ): DetachedTransactionProof {
-  if (intent.role.kind === "sponsor-registration") {
+  if (intent.role.kind === "sponsor-registration" ||
+      intent.role.kind === "sponsor-activate-key" ||
+      intent.role.kind === "sponsor-update-keys" ||
+      intent.role.kind === "sponsor-multisig-registration" ||
+      intent.role.kind === "sponsor-multisig-update") {
     throw new Error("A sponsor proof belongs in base.feePayer");
+  }
+  if (isMultisigMemberRole(intent.role.kind)) {
+    throw new Error("Use pqcMultisigDraftProof for 0x05 multisig member contributions");
   }
   const algorithm = proof instanceof Uint8Array ? explicitAlgorithm : proof.algorithm;
   if (!isSupportedKeyAlgorithm(algorithm)) {
@@ -665,5 +1072,38 @@ export function pqcDraftProof(
     algorithm,
     signature: bytesToHex(signature),
     ...(intent.role.kind === "pay" ? { inputSlot: intent.role.inputSlot } : {}),
+  };
+}
+
+/** For SDK SigningDraft.attach() on 0x05 Tiered Multisig member contributions. */
+export function pqcMultisigDraftProof(
+  intent: ReviewedPqcTransaction,
+  signer: PqcWalletDescriptor,
+  contribution: PqcMultisigContribution,
+): DetachedTransactionProof {
+  if (!isMultisigMemberRole(intent.role.kind)) {
+    throw new Error("pqcMultisigDraftProof requires a 0x05 multisig intent");
+  }
+  const descriptor = parsePqcWalletDescriptor(signer);
+  decodePqcAddress(bs58.encode(contribution.walletAddress), descriptor.walletHash);
+  if (bs58.encode(contribution.walletAddress) !== descriptor.address) {
+    throw new Error("Multisig contribution walletAddress does not match signer descriptor");
+  }
+  const bytes = validatedPqcMultisigBytes(intent, descriptor, contribution.signatureAlgorithm);
+  const key = descriptor.keys.find((entry) => entry.algorithm === contribution.signatureAlgorithm);
+  if (!key || !verifyPqcSignature(contribution.signatureAlgorithm, bs58.decode(key.publicKey), bytes, contribution.signature)) {
+    throw new Error("Invalid Multi-PQC multisig signature contribution");
+  }
+  const authorizerAddress = intent.role.kind === "multisig-pay"
+    ? (intent.review as { inputs: readonly { address: string }[] }).inputs[intent.role.inputSlot]!.address
+    : (intent.review as { owner: string }).owner;
+  return {
+    authorizerAddress,
+    signerAddress: descriptor.address,
+    publicKey: key.publicKey,
+    walletHash: descriptor.walletHash,
+    algorithm: contribution.signatureAlgorithm,
+    signature: bytesToHex(contribution.signature),
+    ...(intent.role.kind === "multisig-pay" ? { inputSlot: intent.role.inputSlot } : {}),
   };
 }

@@ -5,6 +5,7 @@ import {
   deriveMerkleWalletAddress,
   KEY_ALGORITHM,
   PqcWallet,
+  verifyDirectKeyBinding,
   verifyPqcSignature,
 } from "kalvora.js/wallet";
 import { describe, expect, it, vi } from "vitest";
@@ -20,6 +21,7 @@ import {
   pqcEnrollmentMessage,
   pqcVaultDigest,
   runPqcOperation,
+  selectPqcSigningAlgorithm,
   type SupportedKeyAlgorithm,
 } from "../../src/chains/kalvoraPqc.js";
 import vector from "../../vectors/kalvora-multi-pqc-hd-v1.json" with { type: "json" };
@@ -266,4 +268,75 @@ describe("Web2ish Multi-PQC HD v1 custody", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("signs standalone DirectKeyBinding proofs and selects non-retired or backup algorithms", async () => {
+    const multi = await execute({
+      operation: "derive",
+      applicationSecret: applicationSecret(),
+      options: {
+        algorithms: [KEY_ALGORITHM.FN_DSA_512, KEY_ALGORITHM.ML_DSA_65, KEY_ALGORITHM.SLH_DSA_SHA2_128S],
+      },
+    });
+    const chainId = new Uint8Array(32).fill(0x55);
+    const walletAddress = bs58.decode(multi.address);
+    const bindingNonce = new Uint8Array(32).fill(0x99);
+    const binding = await execute({
+      operation: "sign-direct-key-binding",
+      wallet: { applicationSecret: applicationSecret() },
+      expected: multi,
+      algorithm: KEY_ALGORITHM.ML_DSA_87,
+      chainId,
+      walletAddress,
+      nonce: 4n,
+      bindingNonce,
+    });
+    expect(binding.algorithm).toBe(KEY_ALGORITHM.ML_DSA_87);
+    expect(binding.publicKey).toBe(bs58.encode(binding.rawPublicKey));
+    expect(verifyDirectKeyBinding({
+      chainId,
+      walletAddress,
+      baseNonce: 4n,
+      algorithm: binding.algorithm,
+      rawPublicKey: binding.rawPublicKey,
+      bindingNonce: binding.bindingNonce,
+    }, binding.ownershipSignature)).toBe(true);
+
+    expect(selectPqcSigningAlgorithm(
+      multi,
+      [KEY_ALGORITHM.FN_DSA_512, KEY_ALGORITHM.ML_DSA_65],
+      [],
+      KEY_ALGORITHM.FN_DSA_512,
+    )).toEqual({ status: "ready", algorithm: KEY_ALGORITHM.FN_DSA_512, fallbackUsed: false });
+
+    expect(selectPqcSigningAlgorithm(
+      multi,
+      [KEY_ALGORITHM.FN_DSA_512, KEY_ALGORITHM.ML_DSA_65],
+      [KEY_ALGORITHM.FN_DSA_512],
+      KEY_ALGORITHM.FN_DSA_512,
+    )).toEqual({
+      status: "ready",
+      algorithm: KEY_ALGORITHM.ML_DSA_65,
+      fallbackUsed: true,
+      retiredPreferred: KEY_ALGORITHM.FN_DSA_512,
+    });
+
+    expect(selectPqcSigningAlgorithm(
+      multi,
+      [KEY_ALGORITHM.FN_DSA_512],
+      [KEY_ALGORITHM.FN_DSA_512],
+    )).toEqual({
+      status: "activation-required",
+      algorithm: KEY_ALGORITHM.ML_DSA_65,
+      retiredAlgorithms: [KEY_ALGORITHM.FN_DSA_512],
+    });
+
+    expect(selectPqcSigningAlgorithm(
+      multi,
+      [KEY_ALGORITHM.FN_DSA_512],
+      [KEY_ALGORITHM.FN_DSA_512, KEY_ALGORITHM.ML_DSA_65, KEY_ALGORITHM.SLH_DSA_SHA2_128S],
+    )).toEqual({
+      status: "exhausted",
+      retiredAlgorithms: [KEY_ALGORITHM.FN_DSA_512],
+    });
+  }, 60_000);
 });

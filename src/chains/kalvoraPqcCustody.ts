@@ -37,7 +37,7 @@ import {
   type PqcWalletDescriptor,
   type SupportedKeyAlgorithm,
 } from "./kalvoraPqcFormat.js";
-import { signWorkerPqcTransaction } from "./kalvoraPqcIntent.js";
+import { signWorkerPqcTransaction, validatedPqcMultisigBytes } from "./kalvoraPqcIntent.js";
 
 const encoder = new TextEncoder();
 const rootInfo = encoder.encode(PQC_ROOT_HKDF_INFO);
@@ -316,6 +316,59 @@ async function run(request: PqcOperation) {
           },
           request.directBindings,
         );
+      }
+      case "sign-direct-key-binding": {
+        if (!isSupportedKeyAlgorithm(request.algorithm)) {
+          throw new Error("Selected key algorithm is not supported.");
+        }
+        if (!(request.chainId instanceof Uint8Array) || request.chainId.length !== 32) {
+          throw new Error("DirectKeyBinding requires a 32-byte chainId.");
+        }
+        if (!(request.walletAddress instanceof Uint8Array) || bs58.encode(request.walletAddress) !== descriptor.address) {
+          throw new Error("DirectKeyBinding walletAddress does not match the unlocked Multi-PQC wallet.");
+        }
+        if (typeof request.nonce !== "bigint" || request.nonce <= 0n) {
+          throw new Error("DirectKeyBinding requires a positive nonce.");
+        }
+        if (!(request.bindingNonce instanceof Uint8Array) || request.bindingNonce.length !== 32) {
+          throw new Error("DirectKeyBinding requires a 32-byte bindingNonce.");
+        }
+        const targetIndex = request.accountIndex ?? descriptor.accountIndex;
+        if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex > 0x7fffffff) {
+          throw new Error("Expected a valid Multi-PQC account index.");
+        }
+        const bindingKey = targetIndex === descriptor.accountIndex && wallet.hasKey(request.algorithm)
+          ? wallet.getKey(request.algorithm)
+          : PqcKey.fromSeed(root, {
+              algorithm: request.algorithm,
+              accountIndex: targetIndex,
+              walletHash: descriptor.walletHash,
+            });
+        const signed = await bindingKey.signDirectKeyBinding({
+          chainId: request.chainId,
+          walletAddress: request.walletAddress,
+          baseNonce: request.nonce,
+          bindingNonce: request.bindingNonce,
+        });
+        return {
+          algorithm: request.algorithm,
+          publicKey: bs58.encode(bindingKey.rawPublicKey),
+          rawPublicKey: bindingKey.rawPublicKey.slice(),
+          bindingNonce: request.bindingNonce.slice(),
+          ownershipSignature: signed.ownershipSignature,
+        };
+      }
+      case "sign-multisig": {
+        if (!isSupportedKeyAlgorithm(request.algorithm) || !wallet.hasKey(request.algorithm)) {
+          throw new Error("Selected signing algorithm is not present in this Multi-PQC wallet.");
+        }
+        const bytes = validatedPqcMultisigBytes(request.intent, descriptor, request.algorithm);
+        const signature = await wallet.getKey(request.algorithm).sign(bytes);
+        return {
+          walletAddress: bs58.decode(descriptor.address),
+          signatureAlgorithm: request.algorithm,
+          signature,
+        };
       }
       default:
         throw new Error("Unknown Multi-PQC wallet operation.");

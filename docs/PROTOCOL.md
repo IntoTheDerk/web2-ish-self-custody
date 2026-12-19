@@ -167,7 +167,7 @@ secret = HKDF-Expand-SHA256( PRK, info, L = 32 )  =  HMAC-SHA256( PRK, info ‖ 
 
 ## Registered Kalvora Multi-PQC custody (`Kalvora Multi-PQC HD v1`)
 
-The `chains/kalvora-pqc` and `chains/kalvora-pqc-intent` entry points support all 9 Kalvora Milestone 1 PQC signature algorithms (`FN_DSA_512` `1` through `SLH_DSA_SHA2_256S` `9`) and Dynamic Salted Merkle Tree wallet addresses (`KAL_WALLET_V2`).
+The `chains/kalvora-pqc` and `chains/kalvora-pqc-intent` entry points support all 9 Kalvora PQC signature algorithms (`FN_DSA_512` `1` through `SLH_DSA_SHA2_256S` `9`), `0x04` Dynamic Salted Merkle Tree personal wallets (`KAL_WALLET_V2`), and detached member contributions for `0x05` Tiered Multi-PQC Multisig wallets (`KAL_MULTISIG_V2`).
 
 ### Deterministic and random-root derivation
 
@@ -200,6 +200,18 @@ The account's primary Falcon-1024 sign-in key and the selected active PQC wallet
 ```
 
 The server recomputes the Merkle root and address via `kalvora.js/wallet` and verifies both signatures before storing the descriptor and optional encrypted vault.
+
+### Tiered Multi-PQC Multisig (`0x05 KAL_WALLET_V2`)
+
+Tiered multisig wallets combine flat `0x04` member wallet addresses (each member in at most one tier) and requirement combinations derived via `deriveMultisigAddressV2(policy, salt, walletHash)` over `KAL_MULTISIG_V2`:
+
+- Individual members require no separate multisig key or vault: each signs reviewed `MultisigWalletRegistration` (`28`), `UpdateMultisigTXN` (`29`), or multisig `CoinTXN` (`auth.signatureAlgorithm[inputSlot] = 0`) bytes inside `signMultisigContribution` / `runPqcOperation({ operation: "sign-multisig", ... })`.
+- Detached contributions `{ walletAddress, signatureAlgorithm, signature }` attach via `pqcMultisigDraftProof` into `PublicKey.multisigSignatures` (`8`), sorted strictly ascending by raw `walletAddress`.
+- Explicit `BaseTXN.expiresAt` is allowed only on `0x05` multisig drafts that satisfy `M6b` (`>= 2` valid signers and a satisfied `>= 2`-signer combination).
+
+### Algorithm retirement selection (`ALGOPOLICY`)
+
+`selectPqcSigningAlgorithm(descriptor, onChainActiveAlgorithms, retiredAlgorithms, preferredAlgorithm?)` resolves the active non-retired key for signing, falls back automatically when the preferred algorithm is retired, or identifies an unactivated backup leaf for `ActivateWalletKeyTXN` (`26`).
 
 ## Versioning
 

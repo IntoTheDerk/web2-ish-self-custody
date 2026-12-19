@@ -268,3 +268,82 @@ export function parsePqcVault(value: unknown): PqcVault {
     recoverySlots,
   };
 }
+
+export type PqcSigningSelection =
+  | Readonly<{
+      status: "ready";
+      algorithm: SupportedKeyAlgorithm;
+      fallbackUsed: boolean;
+      retiredPreferred?: SupportedKeyAlgorithm;
+    }>
+  | Readonly<{
+      status: "activation-required";
+      algorithm: SupportedKeyAlgorithm;
+      retiredAlgorithms: readonly SupportedKeyAlgorithm[];
+    }>
+  | Readonly<{
+      status: "exhausted";
+      retiredAlgorithms: readonly SupportedKeyAlgorithm[];
+    }>;
+
+/**
+ * Selects a signing algorithm for a 0x04 Multi-PQC wallet given on-chain active keys and
+ * APIService.GetRetiredAlgorithms state: uses preferred/primary non-retired active key, falls
+ * back to another non-retired active key, or identifies an unactivated backup leaf for ActivateWalletKeyTXN.
+ */
+export function selectPqcSigningAlgorithm(
+  descriptor: PqcWalletDescriptor,
+  onChainActiveAlgorithms: readonly number[],
+  retiredAlgorithms: readonly number[],
+  preferredAlgorithm?: SupportedKeyAlgorithm,
+): PqcSigningSelection {
+  const parsed = parsePqcWalletDescriptor(descriptor);
+  if (!Array.isArray(onChainActiveAlgorithms) || !Array.isArray(retiredAlgorithms)) invalid();
+  if (preferredAlgorithm !== undefined && !isSupportedKeyAlgorithm(preferredAlgorithm)) invalid();
+  const activeSet = new Set<SupportedKeyAlgorithm>();
+  for (const algo of onChainActiveAlgorithms) {
+    if (!isSupportedKeyAlgorithm(algo)) invalid();
+    activeSet.add(algo);
+  }
+  const retiredSet = new Set<SupportedKeyAlgorithm>();
+  for (const algo of retiredAlgorithms) {
+    if (!isSupportedKeyAlgorithm(algo)) invalid();
+    retiredSet.add(algo);
+  }
+
+  const descriptorActive = parsed.keys.filter((entry) => activeSet.has(entry.algorithm));
+  const preferred = preferredAlgorithm ?? descriptorActive[0]?.algorithm;
+  if (preferred !== undefined && activeSet.has(preferred) && !retiredSet.has(preferred) &&
+      parsed.keys.some((entry) => entry.algorithm === preferred)) {
+    return { status: "ready", algorithm: preferred, fallbackUsed: false };
+  }
+
+  const fallback = descriptorActive.find((entry) => !retiredSet.has(entry.algorithm));
+  if (fallback !== undefined) {
+    const retiredPreferred =
+      preferred !== undefined && activeSet.has(preferred) && retiredSet.has(preferred)
+        ? preferred
+        : undefined;
+    return {
+      status: "ready",
+      algorithm: fallback.algorithm,
+      fallbackUsed: retiredPreferred !== undefined,
+      ...(retiredPreferred === undefined ? {} : { retiredPreferred }),
+    };
+  }
+
+  const retiredActive = descriptorActive
+    .filter((entry) => retiredSet.has(entry.algorithm))
+    .map((entry) => entry.algorithm);
+  const backup = parsed.keys.find(
+    (entry) => !activeSet.has(entry.algorithm) && !retiredSet.has(entry.algorithm),
+  );
+  if (backup !== undefined) {
+    return {
+      status: "activation-required",
+      algorithm: backup.algorithm,
+      retiredAlgorithms: retiredActive,
+    };
+  }
+  return { status: "exhausted", retiredAlgorithms: retiredActive };
+}

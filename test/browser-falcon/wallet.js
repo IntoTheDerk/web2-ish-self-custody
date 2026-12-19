@@ -3,10 +3,10 @@ import {
   createWalletVaultWithRecoveryCodes, generateFalconRecoverySeed, openWalletVaultWithRecoveryCode,
   signInFalcon1024Codec, signInFalcon1024ExternalSalt, withAccountWallet, withFalconRecoveryKey,
 } from "web2-ish-self-custody";
-import { runPqcOperation } from "web2-ish-self-custody/chains/kalvora-pqc";
-import { preparePqcTransaction, pqcDraftProof } from "web2-ish-self-custody/chains/kalvora-pqc-intent";
+import { runPqcOperation, signMultisigContribution } from "web2-ish-self-custody/chains/kalvora-pqc";
+import { preparePqcTransaction, pqcDraftProof, pqcMultisigDraftProof } from "web2-ish-self-custody/chains/kalvora-pqc-intent";
 import { KALVORA_NATIVE_TOKEN, serializeTransaction } from "kalvora.js/native";
-import { buildWalletRegistration } from "kalvora.js/dist/src/wallet-registration/index.js";
+import { buildMultisigWalletRegistration, buildWalletRegistration, createMultisigPolicy } from "kalvora.js/dist/src/wallet-registration/index.js";
 import { buildCoinTXN } from "kalvora.js/dist/src/coin-txn/transaction.js";
 import { deriveChainId } from "kalvora.js/dist/src/shared/network/chain-id.js";
 import { createSigningDraft } from "kalvora.js/dist/src/sign/draft.js";
@@ -104,5 +104,23 @@ window.falconTest = {
       registration: await sign(registration, { kind: "register" }),
       coin: await sign(coin, { kind: "pay", inputSlot: 0 }),
     };
+  },
+  async multisigRegister({ vault, recoveryCode }) {
+    const expected = vault.descriptor;
+    const wallet = { accountId, vault, unlock: { recoveryCode } };
+    const algorithm = expected.keys[0].algorithm;
+    const policy = createMultisigPolicy({
+      tiers: [{ tierId: 1, members: [expected.address] }],
+      combinations: [[{ tierId: 1, required: 1 }]],
+    });
+    const salt = new Uint8Array(32).fill(0x2b);
+    const tx = await buildMultisigWalletRegistration({ policy, salt, walletHash: 1 }, {
+      nonce: 1n, feeAmountParts: feeCap, grpcConfig,
+    });
+    const intent = preparePqcTransaction(serializeTransaction(tx), context, { kind: "multisig-register" });
+    const contribution = await signMultisigContribution({ algorithm, wallet, expected, intent });
+    const draft = createSigningDraft(tx, { context, policies: [{ policy, salt, walletHash: 1 }] });
+    draft.attach(pqcMultisigDraftProof(intent, expected, contribution));
+    return serializeTransaction(draft.finalize()).data;
   },
 };

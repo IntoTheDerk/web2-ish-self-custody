@@ -28,7 +28,7 @@ await withDerivedWallet(enrolledDerivationInputs, (signIn, secrets) => {
 const descriptor = await pending;
 ```
 
-Both `leafSalt` and keypairs are derived deterministically from the 64-byte root, and `(algorithm, leafSalt, merkleRoot, walletHash)` are persisted in the descriptor and bound into vault AAD.
+Both `leafSalt` and keypairs are derived deterministically from the 64-byte root, and `(algorithm, leafSalt, merkleRoot, walletHash)` are persisted in the descriptor and bound into vault AAD. When an algorithm is retired on-chain (`GetRetiredAlgorithms`), `selectPqcSigningAlgorithm(descriptor, onChainActiveAlgorithms, retiredAlgorithms, preferredAlgorithm?)` selects a non-retired fallback active key or identifies an unactivated backup leaf for `ActivateWalletKeyTXN`. If a key update (`UpdateWalletKeysTXN` `rotate_keys`, `add_keys`, or `new_merkle_root`) modifies keys beyond the initial credential derivation, back up the updated key material before broadcast because rotated keys flip to permanently retired (`0x02`) on-chain. For `0x05` Tiered Multisig participation, members sign detached contributions (`signMultisigContribution`) directly with their existing `0x04` personal custody root.
 
 Use `create-vault` with the same application secret to preserve a deterministic
 root through an upcoming password or sign-in-key change. Compare the complete

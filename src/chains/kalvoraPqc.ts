@@ -26,8 +26,10 @@ export {
   parsePqcVault,
   parsePqcWalletDescriptor,
   samePqcWalletDescriptor,
+  selectPqcSigningAlgorithm,
   type PqcKeyDescriptor,
   type PqcOptions,
+  type PqcSigningSelection,
   type PqcVault,
   type PqcWalletDescriptor,
   type PqcWalletHash,
@@ -56,6 +58,20 @@ export type PqcDirectKeyBindingProof = Readonly<{
   publicKey: string;
   bindingNonce: Uint8Array;
   ownershipSignature: Uint8Array;
+}>;
+
+export type PqcDirectKeyBindingResult = Readonly<{
+  algorithm: SupportedKeyAlgorithm;
+  publicKey: string;
+  rawPublicKey: Uint8Array;
+  bindingNonce: Uint8Array;
+  ownershipSignature: Uint8Array;
+}>;
+
+export type PqcMultisigContribution = Readonly<{
+  walletAddress: Uint8Array;
+  signatureAlgorithm: SupportedKeyAlgorithm;
+  signature: Uint8Array;
 }>;
 
 export type PqcTransactionSignature = Readonly<{
@@ -88,6 +104,20 @@ export type PqcOperation =
       directBindings?: readonly PqcDirectKeyBindingRequest[];
     } & Restore)
   | ({
+      operation: "sign-direct-key-binding";
+      algorithm: SupportedKeyAlgorithm;
+      chainId: Uint8Array;
+      walletAddress: Uint8Array;
+      nonce: bigint;
+      bindingNonce: Uint8Array;
+      accountIndex?: number;
+    } & Restore)
+  | ({
+      operation: "sign-multisig";
+      algorithm: SupportedKeyAlgorithm;
+      intent: ReviewedPqcTransaction;
+    } & Restore)
+  | ({
       operation: "sign-enrollment";
       accountId: string;
       deploymentId: string;
@@ -103,6 +133,8 @@ export type PqcOperationResults = {
   rewrap: PqcVault;
   "sign-enrollment": Uint8Array;
   "sign-transaction": PqcTransactionSignature;
+  "sign-direct-key-binding": PqcDirectKeyBindingResult;
+  "sign-multisig": PqcMultisigContribution;
 };
 
 /** One browser worker owns the SDK Multi-PQC wallet for exactly one operation. Inputs are cloned on dispatch. */
@@ -142,4 +174,12 @@ export function runPqcOperation(
       reject(error);
     }
   });
+}
+
+/** Convenience wrapper running a dedicated one-shot worker to produce a detached 0x05 multisig contribution. */
+export function signMultisigContribution(
+  request: Omit<Extract<PqcOperation, { operation: "sign-multisig" }>, "operation">,
+  signal?: AbortSignal,
+): Promise<PqcMultisigContribution> {
+  return runPqcOperation({ operation: "sign-multisig", ...request }, signal);
 }
