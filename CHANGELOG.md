@@ -5,6 +5,35 @@ published to npm, and consumers pin a reviewed commit SHA (see the
 [README](README.md#install)). Entries are drawn from the annotated tag messages
 and the commit history.
 
+## v0.22.0-alpha.0 — 2026-12-20 (alpha pre-release)
+
+- **Multi-PQC indexed wallets (`0x04 KAL_WALLET_V2`).** Added the
+  `./chains/kalvora-pqc` and `./chains/kalvora-pqc-intent` subpaths,
+  `web2ish-kalvora-pqc-vault-v1` encrypted vault format, `Kalvora Multi-PQC HD v1`
+  deterministic key and `leafSalt` derivation (persisting `algorithm`,
+  `leafSalt`, `merkleRoot`, and `walletHash` in the descriptor and vault AAD),
+  one-shot worker isolation, migration `18` (`registered-pqc-wallets`,
+  `/pqc-wallets` and `/pqc-wallets/challenges` routes), and frozen recovery
+  vector `vectors/kalvora-multi-pqc-hd-v1.json`.
+- **Phase 2 tiered multisig (`0x05 KAL_WALLET_V2`) and retirement UX.** Added
+  worker-confined `sign-direct-key-binding` (`KAL_KEY_BIND_V1`) and
+  `sign-multisig` (`signMultisigContribution`) operations,
+  `selectPqcSigningAlgorithm` algorithm-retirement fallback and backup-leaf
+  guidance, `0x05` intent inspection (`MultisigWalletRegistration`,
+  `UpdateMultisigTXN`, multisig `CoinTXN`, `FeePayer` sponsorship, and `M6b`
+  `expiresAt` validation), and `pqcMultisigDraftProof` for `kalvora.js`
+  `SigningDraft.attach(...)`.
+- **Removed discontinued direct-key Falcon chain wallets.** Dropped
+  `./chains/kalvora-falcon`, `./chains/kalvora-intent`, `kalvoraFalcon*`,
+  `kalvoraIntent.ts`, `falconEnrollment.ts`, `src/server/falconWallets.ts`,
+  `/falcon-wallets` routes, migration `15` (`registered-falcon-wallets`), and
+  vectors `kalvora-falcon-v1.json` and `kalvora-falcon1024-hd-v2.json`.
+  Falcon-1024 account sign-in/recovery (migration `17`), historical Ed25519
+  vectors, and Python verifiers remain intact.
+- **Peer dependency.** Updated optional peer and devDependency `kalvora.js`
+  from `0.0.2-alpha.1` to `0.0.3-alpha.0` (and updated CI packed-peer matrix,
+  README, and integration guide).
+
 ## v0.21.0-alpha.0 — 2026-12-10 (alpha pre-release)
 
 - **Email verification budgets (KA2-056).** The daily wrong-code budget

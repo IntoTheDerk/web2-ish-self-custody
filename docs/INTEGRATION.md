@@ -21,7 +21,7 @@ Every multisig member is simply an enrolled `0x04` personal wallet (`GetMultisig
 
 ## Adopting Falcon accounts
 
-1. Pin the same reviewed Web2ish commit in the frontend and backend. Install `kalvora.js@0.0.2-alpha.1` in components that use chain wallets.
+1. Pin the same reviewed Web2ish commit in the frontend and backend. Install `kalvora.js@0.0.3-alpha.0` in components that use chain wallets.
 2. Set up the Falcon-1024 identity service in a fresh table prefix with a new service profile ID. The server defaults to `signInFalcon1024ExternalSalt`. Pin this profile in the client. Run migrations and verify `GET /profile` against the compiled profile, application and network IDs. [Service setup and client example](../README.md#quick-start)
 3. Enroll a user from a registration challenge. With per-account salts, save the returned account setup and use `withAccountWallet` with that setup. Finish a login from another browser session.
 4. Back up an independent recovery seed, enroll its public key with both proofs, and rehearse recovery. Verify that the old login stops working and the replacement key signs in.

@@ -10,7 +10,7 @@ Pin the full reviewed Git commit in both the client and server lockfiles. The pa
 {
   "dependencies": {
     "web2-ish-self-custody": "git+https://github.com/IntoTheDerk/web2-ish-self-custody.git#<reviewed-40-character-commit>",
-    "kalvora.js": "0.0.2-alpha.1"
+    "kalvora.js": "0.0.3-alpha.0"
   }
 }
 ```
