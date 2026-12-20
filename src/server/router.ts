@@ -32,7 +32,7 @@ import {
   type ResolvedIdentityServiceConfig,
 } from "./types.js";
 import { parseWalletVault } from "../vault.js";
-import type { FalconEnrollmentProofs, FalconEnrollmentRequest, FalconWalletService } from "./falconWallets.js";
+import type { PqcEnrollmentProofs, PqcEnrollmentRequest, PqcWalletService } from "./pqcWallets.js";
 
 export type IdentityRouterOptions = Readonly<{
   /** Path all routes hang off. Default `/identity`. */
@@ -82,6 +82,8 @@ export type IdentityRouterOptions = Readonly<{
 
 /** 64 KiB. Every accepted body here is a handful of short strings. */
 const maxBodyBytes = 64 * 1024;
+/** 128 KiB. Multi-PQC enrollment with SLH-DSA-256s signature + 9-key vault exceeds 64 KiB. */
+const maxPqcBodyBytes = 128 * 1024;
 
 const cookieNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 const safeFieldName = /^[A-Za-z0-9_]{1,40}$/u;
@@ -229,11 +231,11 @@ export function createIdentityRouter(
     emailVerification: options.emailVerification ?? null,
     authorizeVaultRead: options.authorizeVaultRead,
     clientLabel: options.clientLabel ?? null,
-    routes: withFalconRoutes(withSecondFactorRoute(
+    routes: withPqcRoutes(withSecondFactorRoute(
       accountSecurityRoutes ? routesWithAccountSecurity : routes,
       // Read defensively: a hand-written service double may carry no config.
       (service.config as ResolvedIdentityServiceConfig | undefined)?.secondFactor !== undefined,
-    ), service.falconWallets),
+    ), service.pqcWallets),
     sessionByIdRoute: accountSecurityRoutes ? sessionByIdRoute : null,
   });
 
@@ -451,20 +453,20 @@ function hostClientLabel(ctx: RouterContext, request: Request): string | undefin
   }
 }
 
-async function readBodyBytes(request: Request): Promise<Uint8Array> {
+async function readBodyBytes(request: Request, limit = maxBodyBytes): Promise<Uint8Array> {
   const declared = request.headers.get("content-length");
   if (declared !== null) {
     const length = Number(declared);
-    if (Number.isFinite(length) && length > maxBodyBytes) {
-      throw bodyTooLarge();
+    if (Number.isFinite(length) && length > limit) {
+      throw bodyTooLarge(limit);
     }
   }
 
   const stream = request.body;
   if (stream === null) {
     const buffer = await request.arrayBuffer();
-    if (buffer.byteLength > maxBodyBytes) {
-      throw bodyTooLarge();
+    if (buffer.byteLength > limit) {
+      throw bodyTooLarge(limit);
     }
     return new Uint8Array(buffer);
   }
@@ -482,9 +484,9 @@ async function readBodyBytes(request: Request): Promise<Uint8Array> {
     }
     total += value.byteLength;
     // Bail before buffering an unbounded body, not after.
-    if (total > maxBodyBytes) {
+    if (total > limit) {
       await reader.cancel().catch(() => undefined);
-      throw bodyTooLarge();
+      throw bodyTooLarge(limit);
     }
     chunks.push(value);
   }
@@ -498,17 +500,18 @@ async function readBodyBytes(request: Request): Promise<Uint8Array> {
   return merged;
 }
 
-function bodyTooLarge(): RouterError {
+function bodyTooLarge(limit = maxBodyBytes): RouterError {
   return new RouterError(
     413,
     "payload-too-large",
-    `Request bodies are limited to ${maxBodyBytes} bytes.`,
+    `Request bodies are limited to ${limit} bytes.`,
   );
 }
 
 async function readJsonObject(
   request: Request,
   allowedFields: readonly string[],
+  limit = maxBodyBytes,
 ): Promise<Record<string, unknown>> {
   const contentType = request.headers.get("content-type") ?? "";
   const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -520,7 +523,7 @@ async function readJsonObject(
     );
   }
 
-  const bytes = await readBodyBytes(request);
+  const bytes = await readBodyBytes(request, limit);
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -930,18 +933,21 @@ async function handleUpdateVault(ctx: RouterContext, request: Request): Promise<
   return jsonResponse(await ctx.service.updateWalletVault(token, readVault(body["vault"]), body["expectedRevision"], requestContext(ctx, request)));
 }
 
-function withFalconRoutes(
+function withPqcRoutes(
   table: ReadonlyMap<string, ReadonlyMap<string, RouteHandler>>,
-  wallets: FalconWalletService | undefined,
+  wallets: PqcWalletService | undefined,
 ): ReadonlyMap<string, ReadonlyMap<string, RouteHandler>> {
   if (wallets === undefined) return table;
   const routes = new Map(table);
-  routes.set("/falcon-wallets/challenges", new Map<string, RouteHandler>([["POST", async (ctx, request) => {
+  routes.set("/pqc-wallets/challenges", new Map<string, RouteHandler>([["POST", async (ctx, request) => {
     const token = requireRequestToken(ctx, request);
-    const body = await readJsonObject(request, ["descriptor", "expectedRevision", "vaultDigest"]);
-    return jsonResponse(await wallets.challenge(token, body as FalconEnrollmentRequest, requestContext(ctx, request)));
+    const body = await readJsonObject(
+      request,
+      ["descriptor", "enrollmentAlgorithm", "expectedRevision", "vaultDigest"],
+    );
+    return jsonResponse(await wallets.challenge(token, body as PqcEnrollmentRequest, requestContext(ctx, request)));
   }]]));
-  routes.set("/falcon-wallets", new Map<string, RouteHandler>([
+  routes.set("/pqc-wallets", new Map<string, RouteHandler>([
     ["GET", async (ctx, request) => {
       const token = requireRequestToken(ctx, request);
       const query = new URL(request.url).searchParams;
@@ -952,8 +958,12 @@ function withFalconRoutes(
     }],
     ["PUT", async (ctx, request) => {
       const token = requireRequestToken(ctx, request);
-      const body = await readJsonObject(request, ["challengeId", "accountSignature", "falconSignature", "vault"]);
-      return jsonResponse(await wallets.save(token, body as FalconEnrollmentProofs, requestContext(ctx, request)));
+      const body = await readJsonObject(
+        request,
+        ["challengeId", "accountSignature", "pqcSignature", "vault"],
+        maxPqcBodyBytes,
+      );
+      return jsonResponse(await wallets.save(token, body as PqcEnrollmentProofs, requestContext(ctx, request)));
     }],
   ]));
   return routes;

@@ -41,8 +41,8 @@ export {
 export type { OprfServer, OprfServerConfig } from "./oprf.js";
 
 export { identityServiceDefaults, resolveIdentityServiceConfig } from "./config.js";
-export type { FalconWalletOptions } from "./types.js";
-export type { FalconWalletService, FalconEnrollmentRequest, FalconEnrollmentProofs, StoredFalconWallet } from "./falconWallets.js";
+export type { PqcWalletOptions } from "./types.js";
+export type { PqcWalletService, PqcEnrollmentRequest, PqcEnrollmentProofs, StoredPqcWallet } from "./pqcWallets.js";
 
 export type {
   IdentityService,

@@ -41,7 +41,7 @@ import type {
   VerifiedReauthentication,
 } from "./types.js";
 import type { AnyWalletVault } from "../vault.js";
-import type { FalconWalletService } from "./falconWallets.js";
+import type { PqcWalletService } from "./pqcWallets.js";
 
 /**
  * A session, or, with the `secondFactor` option and an account that needs it,
@@ -92,12 +92,12 @@ export type ResetCompletionResult<Curve extends AccountCurve = AccountCurve> = S
  * guesses offline at the profile's scrypt cost.
  *
  * The wallet names (`listWallets`, `IdentityWallet`) denote account sign-in keys.
- * The optional `falconWallets` service stores separate registered-wallet
+ * The optional `pqcWallets` service stores separate registered Multi-PQC wallet
  * descriptors and, with explicit vault storage enabled, client ciphertext.
  */
 export interface IdentityService<SecondFactor extends boolean = false, Curve extends AccountCurve = AccountCurve> {
   readonly config: ResolvedIdentityServiceConfig & { readonly profile: { readonly curve: Curve } };
-  readonly falconWallets?: FalconWalletService;
+  readonly pqcWallets?: PqcWalletService;
 
   /** Applies pending migrations. Safe to call concurrently and repeatedly. */
   migrate(): Promise<readonly number[]>;

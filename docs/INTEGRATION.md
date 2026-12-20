@@ -1,76 +1,27 @@
 # Integration
 
-Use the Falcon account profile for sign-in and recovery. A separate registered Falcon wallet authorizes payments on each deployment.
+Use the Falcon-1024 account profile for sign-in and recovery. A separate registered Multi-PQC wallet authorizes payments on each deployment.
 
-## Register a Falcon wallet and make a payment
+## Register a Multi-PQC wallet and manage keys
 
-Install `kalvora.js@0.0.2-alpha.1` alongside Web2ish. Select the operator's network name, trusted final block-zero hash, validator header version and TLS endpoints. Verify block zero against the pin before building transactions. The SDK's `pinNetwork` derives the chain ID. Keep the pin in trusted application configuration. This flow uses ordinary single-key wallets on the v47 registered-wallet protocol, including Coin fee-payer inputs and sponsored registration.
+With `kalvora.js` Multi-PQC (`0x04`) and Tiered Multisig (`0x05`), use `web2-ish-self-custody/chains/kalvora-pqc` and `web2-ish-self-custody/chains/kalvora-pqc-intent` for `WalletRegistration` (`25`, `MultiKeyRegistration`), `ActivateWalletKeyTXN` (`26`), `UpdateWalletKeysTXN` (`27`, including `DirectKeyBinding` over `KAL_KEY_BIND_V1`), `MultisigWalletRegistration` (`28`), `UpdateMultisigTXN` (`29`), and `CoinTXN` (`1`, personal `0x04` and multisig `0x05` inputs).
 
-1. Enroll and recover the full Falcon descriptor as described in [Account wallet modes](WALLET_MODES.md). Check the registry with `getSigningWallet(address)`. A successful empty lookup means unregistered. An RPC failure leaves registration unknown. On an existing registration, verify the variant and derive the full address from the registered public key using the enrolled hash.
-2. Obtain the current fee schedule, permitted instrument and next nonce from the pinned deployment. Size the final transaction with the actual Falcon variant for every signature. Include any sponsor, interface or contract fees and recipient-initialization costs. An ordinary payment can fund an unregistered address. A supported safe-send requires the recipient registered in the finalized parent state.
-3. Build the unsigned transaction with the SDK. For registration use `buildWalletRegistration({ rawPublicKey, variant, walletHash }, { nonce: 1n, feeAmountParts, feeId, grpcConfig })`. Pass the trusted context in `grpcConfig.transactionContext`. For payment use `buildCoinTXN` with the registered input address, its next nonce, reviewed outputs and applicable fees. Use `{ kind: "register" }` for the registration owner or `{ kind: "pay", inputSlot: 0 }` for the first Coin input in the example below.
+1. Derive or create the `PqcWalletDescriptor` inside the dedicated worker with `runPqcOperation({ operation: "create-vault", ... })` or `runPqcOperation({ operation: "derive", ... })`. Persist `(algorithm, leafSalt, merkleRoot, walletHash)` via `pqcWallets` (`POST /pqc-wallets/challenges` + `PUT /pqc-wallets`).
+2. Before signing for a `0x04` wallet, query `APIService.GetSigningWallet` and `APIService.GetRetiredAlgorithms`, then call `selectPqcSigningAlgorithm(descriptor, onChainActiveAlgorithms, retiredAlgorithms, preferredAlgorithm?)` to pick an active non-retired key (with automatic fallback or `activation-required` guidance to run `ActivateWalletKeyTXN`).
+3. Build `WalletRegistration` (`multiPqc`), `ActivateWalletKeyTXN`, `UpdateWalletKeysTXN`, or `CoinTXN` with `kalvora.js`, wrap it in `preparePqcTransaction(serializeTransaction(tx), pinnedContext, role)`, confirm `intent.review` in trusted UI, and invoke `runPqcOperation({ operation: "sign-transaction", algorithm, intent, wallet, expected: enrolledDescriptor })` (or `sign-direct-key-binding` to pre-sign `KAL_KEY_BIND_V1` ownership proofs separately).
+4. Attach the returned personal proof using `pqcDraftProof(intent, enrolledDescriptor, proof)` (or countersign `base.feePayer` for `sponsor-registration`, `sponsor-activate-key`, or `sponsor-update-keys`), finalize, and wait for the matching finalized receipt.
 
-```ts
-import { createSigningDraft } from "kalvora.js/dist/src/sign/draft.js";
-import { serializeTransaction } from "kalvora.js/native";
-import { runFalconOperation } from "web2-ish-self-custody/chains/kalvora-falcon";
-import { prepareFalconTransaction, falconDraftProof } from "web2-ish-self-custody/chains/kalvora-intent";
+## Participate in a Tiered Multi-PQC Multisig (`0x05 KAL_WALLET_V2`)
 
-const draft = createSigningDraft(unsignedTransaction, { context: pinnedContext });
-const intent = prepareFalconTransaction(serializeTransaction(draft.transaction()), pinnedContext, role);
-// Host UI shows the deployment, role, full addresses, amounts, instruments,
-// fee caps/shares, nonces, timestamp, memos and safe-send setting in intent.review.
-if (!await confirmInTrustedUI(intent.review)) throw new Error("Cancelled");
-const signature = await runFalconOperation({
-  operation: "sign-transaction", wallet: { accountId, vault, unlock: { password } },
-  expected: enrolledDescriptor, intent,
-}, signal);
-draft.attach(falconDraftProof(intent, enrolledDescriptor, signature));
-// Collect and attach any other Coin input proofs before finalization.
-const signed = draft.finalize();
-// Host persists the exact serialized transaction, its hash and deployment before submitting.
-await persistPending(pinnedContext, serializeTransaction(signed), signed.base.hash);
-const receipt = await client.submitAndWait(signed, { verifyFinalizedBlock, signal });
-if (!receipt.success) throw new Error(receipt.statusName);
-// Record the matching finalized receipt, height and charged fees.
-```
+Every multisig member is simply an enrolled `0x04` personal wallet (`GetMultisigsByMember`), so no separate multisig keypair or vault secret is created.
 
-`confirmInTrustedUI`, `persistPending` and `verifyFinalizedBlock` are host functions. Construct the review locally. Pass the pinned context separately from the proposed transaction. The worker repeats the review, signer, context and timestamp checks. Coin amounts and fees in the review are smallest-unit decimal strings. A scaled fee share of 100,000,000 is 100%. Display every input, including any zero-amount input paying fees, and preserve full case-sensitive addresses.
-
-For a sponsored registration the owner signs first. The host can use the SDK's `draft.finalizeSponsored(sponsorSigner, sponsorNonce)` with its registered fee-paying signer after quoting the completed sponsored layout. For a sponsor held by the Web2ish worker, assemble the owner-signed registration with `base.hash` cleared and `base.feePayer` containing the sponsor's registered address, next nonce and empty signature. Prepare `{ kind: "sponsor-registration" }`, confirm its review, and invoke the same worker operation. Place the returned proof in `base.feePayer.signature` and use the SDK's `finalizeTransactionHash`. For a Coin sponsor, select its zero-amount input slot and attach its own proof to the same draft.
-
-Submission acknowledges admission. Confirm the matching hash, a present successful status, actual charged fee and finalized block through a trusted source. Re-read the registry after registration and balances/nonces after payment. A wallet registered at height H may spend at H+1, normally with nonce 2. Reserve pending nonces per deployment and authorizer across devices. If submission times out, look up the original receipt and committed nonce before retrying the persisted bytes while valid. A fresh Falcon signature can change the hash, and even a failed finalized transaction can consume fees and nonce.
-
-### Stablenet verification on December 3, 2026
-
-Native TLS reads against `kal-stablenet.visiondynamics.ch:50053` returned the
-operator-supplied block-zero hash and header version below. The SDK reproduced
-the supplied signing chain ID. `GetSigningWallet` returned an empty identity
-for the public deterministic recovery vector. Configure a fresh trusted pin
-for each deployment. The corresponding native submission port is `50052`.
-
-| Field | Observed value |
-| --- | --- |
-| Network | `kal_proto` |
-| Block zero | `be49f95c687853e10623d769a9edf990ebc07d887ba0bffa743bd720cf367428` |
-| Signing chain ID | `0023e3d5b8e4ef12012fb030a84d75a11acb21985778e0f3c1692158dcfc1b53` |
-| Block 51 | Header `200044` (v47), hash `313620e76d8d3dbb96c1a3f4511503b3e50286779592012b6f11233b9a75282f` |
-
-The offline v47 settlement harness used its own synthetic genesis. It applied a
-browser-signed registration at height 1 and a seven-unit Coin payment at height
-2. Both receipts carried status OK. After replay and process restart, the
-recipient held seven units and the sender's nonce was 2. To reproduce, build
-Web2ish, create an empty output directory, and use a Chromium executable and the
-matching validator test build.
-
-```sh
-W2SC_CHROMIUM=/path/to/chrome node scripts/test-falcon-browser.mjs "$out"
-"$NODE_BUILD/falcon-wallet-settlement-test" --client-interop "$out/registration.pb" "$out/coin.pb"
-```
+1. Build `MultisigWalletRegistration` (`28`), `UpdateMultisigTXN` (`29`), or a multisig `CoinTXN` (`auth.signatureAlgorithm[inputSlot] = 0`) using the multisig wallet's own address and nonce. Set `base.expiresAt` only when `>= 2` signers will satisfy a `>= 2`-signer combination (`M6b`).
+2. On each member's device, prepare the reviewed intent (`role.kind = "multisig-register" | "multisig-update" | "multisig-pay"`), confirm `intent.review` in trusted UI, and call `signMultisigContribution({ algorithm, intent, wallet, expected: memberDescriptor })` (or `runPqcOperation({ operation: "sign-multisig", ... })`).
+3. Attach each returned detached contribution to `kalvora.js`'s `SigningDraft` via `pqcMultisigDraftProof(intent, memberDescriptor, contribution)`, which populates `PublicKey.multisigSignatures` (`8`) sorted strictly ascending by raw `walletAddress`. Optional `FeePayer` countersigning on `28` and `29` uses `role.kind = "sponsor-multisig-registration"` or `"sponsor-multisig-update"`.
 
 ## Adopting Falcon accounts
 
-1. Pin the same reviewed Web2ish commit in the frontend and backend. Install `kalvora.js@0.0.2-alpha.1` in components that use chain wallets.
+1. Pin the same reviewed Web2ish commit in the frontend and backend. Install `kalvora.js@0.0.3-alpha.0` in components that use chain wallets.
 2. Set up the Falcon-1024 identity service in a fresh table prefix with a new service profile ID. The server defaults to `signInFalcon1024ExternalSalt`. Pin this profile in the client. Run migrations and verify `GET /profile` against the compiled profile, application and network IDs. [Service setup and client example](../README.md#quick-start)
 3. Enroll a user from a registration challenge. With per-account salts, save the returned account setup and use `withAccountWallet` with that setup. Finish a login from another browser session.
 4. Back up an independent recovery seed, enroll its public key with both proofs, and rehearse recovery. Verify that the old login stops working and the replacement key signs in.

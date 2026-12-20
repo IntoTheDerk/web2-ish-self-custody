@@ -12,7 +12,7 @@ import { accountChangeOperations, type RateLimitName } from "./accountChanges.js
 import { accountResetOperations } from "./accountResets.js";
 import { assertAccountPublicKey } from "./accountChangeSignature.js";
 import { accountWalletOperations } from "./accountWallets.js";
-import { falconWalletOperations } from "./falconWallets.js";
+import { pqcWalletOperations } from "./pqcWallets.js";
 import { secondFactorGate } from "./secondFactor.js";
 import type { IdentityService, LoginResult } from "./contract.js";
 import { IdentityError } from "./errors.js";
@@ -976,8 +976,8 @@ export function createIdentityService(
 
   const service: IdentityService<boolean> = Object.freeze<IdentityService<boolean>>({
     config: resolved,
-    ...(resolved.falconWallets === undefined ? {} : {
-      falconWallets: falconWalletOperations(sql, resolved, resolved.falconWallets, (token, context) => service.authenticate(token, context)),
+    ...(resolved.pqcWallets === undefined ? {} : {
+      pqcWallets: pqcWalletOperations(sql, resolved, resolved.pqcWallets, (token, context) => service.authenticate(token, context)),
     }),
 
     async migrate(): Promise<readonly number[]> {

@@ -1,6 +1,6 @@
 {
   "name": "web2-ish-self-custody",
-  "version": "0.21.0-alpha.0",
+  "version": "0.22.0-alpha.0",
   "description": "Falcon account sign-in, account recovery and registered Kalvora wallet custody.",
   "repository": {
     "type": "git",
@@ -17,13 +17,13 @@
       "types": "./dist/client.d.ts",
       "import": "./dist/client.js"
     },
-    "./chains/kalvora-falcon": {
-      "types": "./dist/chains/kalvoraFalcon.d.ts",
-      "import": "./dist/chains/kalvoraFalcon.js"
+    "./chains/kalvora-pqc": {
+      "types": "./dist/chains/kalvoraPqc.d.ts",
+      "import": "./dist/chains/kalvoraPqc.js"
     },
-    "./chains/kalvora-intent": {
-      "types": "./dist/chains/kalvoraIntent.d.ts",
-      "import": "./dist/chains/kalvoraIntent.js"
+    "./chains/kalvora-pqc-intent": {
+      "types": "./dist/chains/kalvoraPqcIntent.d.ts",
+      "import": "./dist/chains/kalvoraPqcIntent.js"
     },
     "./server": {
       "types": "./dist/server/public.d.ts",
@@ -42,6 +42,7 @@
     "dist",
     "docs/*.md",
     "vectors/*falcon1024*.json",
+    "vectors/kalvora-multi-pqc-hd-v1.json",
     "vectors/oprf-salt-v1.json",
     "README.md",
     "SECURITY.md",
@@ -79,7 +80,7 @@
     "bs58": "6.0.0"
   },
   "peerDependencies": {
-    "kalvora.js": "0.0.2-alpha.1"
+    "kalvora.js": "0.0.3-alpha.0"
   },
   "peerDependenciesMeta": {
     "kalvora.js": {
@@ -88,7 +89,7 @@
   },
   "devDependencies": {
     "@types/pg": "8.21.0",
-    "kalvora.js": "0.0.2-alpha.1",
+    "kalvora.js": "0.0.3-alpha.0",
     "pg": "8.22.0",
     "playwright-core": "1.65.2",
     "typescript": "5.9.3",

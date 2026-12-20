@@ -10,7 +10,7 @@ Pin the full reviewed Git commit in both the client and server lockfiles. The pa
 {
   "dependencies": {
     "web2-ish-self-custody": "git+https://github.com/IntoTheDerk/web2-ish-self-custody.git#<reviewed-40-character-commit>",
-    "kalvora.js": "0.0.2-alpha.1"
+    "kalvora.js": "0.0.3-alpha.0"
   }
 }
 ```
@@ -69,10 +69,10 @@ Use `generateFalconRecoverySeed()` to create an independent recovery credential 
 | `web2-ish-self-custody` | Falcon account derivation, scoped signing, account-change transcripts, recovery credentials and local account vaults |
 | `web2-ish-self-custody/server` | Challenge verification, account recovery, sessions, HTTP router and database migrations |
 | `web2-ish-self-custody/server/adapters/node` or `/server/adapters/neon` | Host the service with PostgreSQL or Neon |
-| `web2-ish-self-custody/chains/kalvora-falcon` | Create, recover or use a registered wallet inside a dedicated browser worker |
-| `web2-ish-self-custody/chains/kalvora-intent` | Review registration and Coin transactions and attach proofs to a Kalvora SDK signing draft |
+| `web2-ish-self-custody/chains/kalvora-pqc` | Create, recover, enroll or sign with a `0x04` Multi-PQC wallet (`1..9` schemes, Dynamic Salted Merkle Tree) and contribute detached `0x05` Tiered Multisig proofs inside a dedicated worker |
+| `web2-ish-self-custody/chains/kalvora-pqc-intent` | Review `WalletRegistration` (`25`), `ActivateWalletKeyTXN` (`26`), `UpdateWalletKeysTXN` (`27` with `DirectKeyBinding`), `MultisigWalletRegistration` (`28`), `UpdateMultisigTXN` (`29`), `CoinTXN` (`1`), and `FeePayer` sponsor intents |
 
-Wallet registration and payments use the pinned network chain ID and the wallet's full descriptor. The account identifier beginning with `F_` is for the identity API. Use the registered wallet's Base58 address for deposits. [Registration and first payment](docs/INTEGRATION.md#register-a-falcon-wallet-and-make-a-payment)
+Wallet registration and payments use the pinned network chain ID and the wallet's full descriptor. The account identifier beginning with `F_` is for the identity API. Use the registered Multi-PQC wallet's Base58 address for deposits. [Registration and first payment](docs/INTEGRATION.md#register-a-multi-pqc-wallet-and-manage-keys)
 
 ## Security and development
 

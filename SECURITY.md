@@ -16,10 +16,10 @@ purpose from the Falcon signature scheme. A password-derived public key still al
 guessing by anyone who obtains the effective salt. The Falcon account profile uses scrypt
 N=262144, r=8, p=1. Run the derivation off the UI thread and use high-entropy passwords.
 
-## Registered Falcon wallets
+## Registered Multi-PQC wallets
 
 The trusted client checks the account UUID and full descriptor on restore.
-Each Falcon operation owns a dedicated worker for the lifetime of the SDK key.
+Each Multi-PQC custody operation owns a dedicated worker for the lifetime of the SDK key.
 The host supplies an independently trusted chain ID, shows the complete intent
 in trusted UI and checks the finalized receipt before recording a payment.
 Browser-origin script integrity is essential because a script running alongside
@@ -28,7 +28,7 @@ the wallet UI can read inputs or change the confirmation it presents.
 The service can store an authenticated backup only when ciphertext storage is
 enabled. A recovery code needs the matching envelope. A copy of the encrypted
 vault permits offline password guessing. The account recovery key authorizes
-account recovery and confers no ability to decrypt a Falcon root.
+account recovery and confers no ability to decrypt a Multi-PQC root.
 
 ## The codec trust boundary
 

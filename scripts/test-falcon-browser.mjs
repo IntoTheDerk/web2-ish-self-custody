@@ -44,7 +44,8 @@ try {
   assert.notEqual(recoveryId, accountBackup.publicKey);
   assert.equal(await first.evaluate(() => window.falconTest.cancel()), true);
   const backup = await first.evaluate(() => window.falconTest.enroll());
-  assert.equal(backup.vault.descriptor.variant, 2);
+  assert.equal(backup.vault.descriptor.scheme, "Kalvora Multi-PQC HD v1");
+  assert.equal(backup.vault.descriptor.keys[0].algorithm, 2);
   await first.close();
   const second = await browser.newPage();
   await second.goto(url);
@@ -60,7 +61,9 @@ try {
     // Optional output for the native validator's offline settlement and restart test.
     if (process.argv[2]) await writeFile(join(process.argv[2], name + ".pb"), bytes);
   }
-  console.log("Browser Falcon account derivation, signatures, backup, recovery, registration and Coin signing passed.");
+  const multisigPb = await second.evaluate(saved => window.falconTest.multisigRegister(saved), backup);
+  assert.ok(Buffer.from(multisigPb, "base64").length > 1280);
+  console.log("Browser Falcon account derivation, signatures, backup, recovery, registration, Coin and Multisig signing passed.");
 } finally {
   await browser?.close();
   if (server) await server.close();

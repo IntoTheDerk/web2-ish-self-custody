@@ -61,8 +61,8 @@ function isPlainUint8Array(value: unknown): value is Uint8Array {
 }
 
 /**
- * Historical Kalvora Ed25519 support. Registered Falcon wallets use the
- * separate chains/kalvora-falcon entry point. Here, key derivation and address
+ * Historical Kalvora Ed25519 support. Multi-PQC Merkle wallets use the
+ * separate chains/kalvora-pqc entry point. Here, key derivation and address
  * encoding call `kalvora.js/wallet`, so a password wallet here is exactly the
  * wallet kalvora.js derives from the same seed. That entry point has no
  * network or protobuf code. kalvora.js is an optional peer dependency.

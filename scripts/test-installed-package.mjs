@@ -31,10 +31,10 @@ try {
 if (process.argv[2] === "none") {
   await assert.rejects(import("kalvora.js/wallet"), { code: "ERR_MODULE_NOT_FOUND" });
 } else {
-  const { runFalconOperation } = await import("web2-ish-self-custody/chains/kalvora-falcon");
-  const { prepareFalconTransaction } = await import("web2-ish-self-custody/chains/kalvora-intent");
-  assert.equal(typeof runFalconOperation, "function");
-  assert.equal(typeof prepareFalconTransaction, "function");
-  await readFile(new URL("./kalvoraFalconWorker.js", import.meta.resolve("web2-ish-self-custody/chains/kalvora-falcon")));
+  const { runPqcOperation } = await import("web2-ish-self-custody/chains/kalvora-pqc");
+  const { preparePqcTransaction } = await import("web2-ish-self-custody/chains/kalvora-pqc-intent");
+  assert.equal(typeof runPqcOperation, "function");
+  assert.equal(typeof preparePqcTransaction, "function");
+  await readFile(new URL("./kalvoraPqcWorker.js", import.meta.resolve("web2-ish-self-custody/chains/kalvora-pqc")));
 }
-console.log("Packed Falcon-only SDK passed with Kalvora peer " + process.argv[2]);
+console.log("Packed Multi-PQC SDK passed with Kalvora peer " + process.argv[2]);
