@@ -6,6 +6,7 @@ import {
 import { runPqcOperation, signMultisigContribution } from "web2-ish-self-custody/chains/kalvora-pqc";
 import { preparePqcTransaction, pqcDraftProof, pqcMultisigDraftProof } from "web2-ish-self-custody/chains/kalvora-pqc-intent";
 import { KALVORA_NATIVE_TOKEN, serializeTransaction } from "kalvora.js/native";
+import { buildWalletMerkleTree } from "kalvora.js/wallet";
 import { buildMultisigWalletRegistration, buildWalletRegistration, createMultisigPolicy } from "kalvora.js/dist/src/wallet-registration/index.js";
 import { buildCoinTXN } from "kalvora.js/dist/src/coin-txn/transaction.js";
 import { deriveChainId } from "kalvora.js/dist/src/shared/network/chain-id.js";
@@ -77,16 +78,25 @@ window.falconTest = {
       operation: "derive", applicationSecret: crypto.getRandomValues(new Uint8Array(32)),
     });
     const algorithm = owner.keys[0].algorithm;
+    const tree = buildWalletMerkleTree(owner.keys.map((key) => ({
+      algorithm: key.algorithm,
+      rawPublicKey: bs58.decode(key.publicKey),
+      leafSalt: hexToBytes(key.leafSalt),
+    })));
+    const leaf = tree.leaves.find((entry) => entry.algorithm === algorithm);
     const registration = await buildWalletRegistration({
       walletHash: owner.walletHash,
       multiPqc: {
-        keys: owner.keys.map((key) => ({
-          algorithm: key.algorithm,
-          publicKey: bs58.decode(key.publicKey),
-          leafSalt: hexToBytes(key.leafSalt),
-        })),
+        merkleRoot: tree.root,
+        initialKey: {
+          algorithm: leaf.algorithm,
+          rawPublicKey: leaf.rawPublicKey,
+        },
+        leafSalt: leaf.leafSalt,
+        leafIndex: leaf.leafIndex,
+        merkleProof: [...leaf.merkleProof],
       },
-    }, { nonce: 1, feeAmountParts: feeCap, grpcConfig });
+    }, { nonce: 1n, feeAmountParts: feeCap, grpcConfig });
     const token = { contractId: KALVORA_NATIVE_TOKEN, denomination: "1000000000" };
     const coin = await buildCoinTXN(
       [{ publicKey: owner.address, nonce: 2, amount: "0.000000007", signatureAlgorithm: algorithm }],
