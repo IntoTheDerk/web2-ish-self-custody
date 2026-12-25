@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-import bs58 from "bs58";
+import { decodeBase58Fast, encodeBase58Fast } from "./base58.js";
 import { KEY_ALGORITHM, MULTI_PQC_HD_V1, PqcKey, PqcWallet } from "kalvora.js/wallet";
 import { assertWalletPassword } from "../normalization.js";
 import { pqcEnrollmentMessage, pqcVaultDigest } from "../pqcEnrollment.js";
@@ -298,7 +298,7 @@ async function run(request: PqcOperation) {
                   accountIndex: targetIndex,
                   walletHash: descriptor.walletHash,
                 });
-            if (bs58.encode(bindingKey.rawPublicKey) !== binding.publicKey) {
+            if (encodeBase58Fast(bindingKey.rawPublicKey) !== binding.publicKey) {
               throw new Error("Derived key does not match DirectKeyBinding public key.");
             }
             const signed = await bindingKey.signDirectKeyBinding({
@@ -324,7 +324,7 @@ async function run(request: PqcOperation) {
         if (!(request.chainId instanceof Uint8Array) || request.chainId.length !== 32) {
           throw new Error("DirectKeyBinding requires a 32-byte chainId.");
         }
-        if (!(request.walletAddress instanceof Uint8Array) || bs58.encode(request.walletAddress) !== descriptor.address) {
+        if (!(request.walletAddress instanceof Uint8Array) || encodeBase58Fast(request.walletAddress) !== descriptor.address) {
           throw new Error("DirectKeyBinding walletAddress does not match the unlocked Multi-PQC wallet.");
         }
         if (typeof request.nonce !== "bigint" || request.nonce <= 0n) {
@@ -352,7 +352,7 @@ async function run(request: PqcOperation) {
         });
         return {
           algorithm: request.algorithm,
-          publicKey: bs58.encode(bindingKey.rawPublicKey),
+          publicKey: encodeBase58Fast(bindingKey.rawPublicKey),
           rawPublicKey: bindingKey.rawPublicKey.slice(),
           bindingNonce: request.bindingNonce.slice(),
           ownershipSignature: signed.ownershipSignature,
@@ -365,7 +365,7 @@ async function run(request: PqcOperation) {
         const bytes = validatedPqcMultisigBytes(request.intent, descriptor, request.algorithm);
         const signature = await wallet.getKey(request.algorithm).sign(bytes);
         return {
-          walletAddress: bs58.decode(descriptor.address),
+          walletAddress: decodeBase58Fast(descriptor.address),
           signatureAlgorithm: request.algorithm,
           signature,
         };

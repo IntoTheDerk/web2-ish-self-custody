@@ -1,4 +1,4 @@
-import bs58 from "bs58";
+import { decodeBase58Fast } from "./base58.js";
 import type { RecoverySlot, SealedBox, WalletVault } from "../vault.js";
 
 export const PQC_VAULT_FORMAT = "web2ish-kalvora-pqc-vault-v1";
@@ -50,7 +50,6 @@ export type PqcVault = Readonly<{
 
 export const PQC_PASSWORD_KDF = Object.freeze({ N: 65_536, r: 8, p: 1, dkLen: 32 });
 
-const base58 = /^[1-9A-HJ-NP-Za-km-z]+$/u;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const zeroRootHex = "0".repeat(64);
 
@@ -161,19 +160,29 @@ export function requirePqcAccountId(value: unknown): string {
 
 export function decodePqcPublicKey(algorithm: SupportedKeyAlgorithm, value: string): Uint8Array {
   if (!isSupportedKeyAlgorithm(algorithm) || typeof value !== "string" ||
-      value.length < 32 || value.length > 3600 || !base58.test(value)) {
+      value.length < 32 || value.length > 3600) {
     invalid();
   }
-  const decoded = bs58.decode(value);
+  let decoded: Uint8Array;
+  try {
+    decoded = decodeBase58Fast(value);
+  } catch {
+    invalid();
+  }
   if (!isCanonicalPqcPublicKey(algorithm, decoded)) invalid();
   return decoded;
 }
 
 export function decodePqcAddress(address: string, walletHash?: PqcWalletHash): Uint8Array {
-  if (typeof address !== "string" || address.length < 32 || address.length > 1554 || !base58.test(address)) {
+  if (typeof address !== "string" || address.length < 32 || address.length > 1554) {
     invalid();
   }
-  const raw = bs58.decode(address);
+  let raw: Uint8Array;
+  try {
+    raw = decodeBase58Fast(address);
+  } catch {
+    invalid();
+  }
   if (walletHash !== undefined) {
     if (!isPqcWalletHash(walletHash) || raw.length !== ADDRESS_BYTES[walletHash]) invalid();
   } else if (![32, 64, 128, 256, 512, 1126].includes(raw.length)) {
