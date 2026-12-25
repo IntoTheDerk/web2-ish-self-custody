@@ -1,7 +1,7 @@
 import { clone } from "@bufbuild/protobuf";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-import bs58 from "bs58";
+import { decodeBase58Fast, encodeBase58Fast } from "./base58.js";
 import { deserializeTransaction, isValidContractId, serializeTransaction, type SerializedTransaction } from "kalvora.js/native";
 import {
   compareBytesUnsigned,
@@ -83,7 +83,7 @@ const isMultisigMemberRole = (kind: PqcTransactionRole["kind"]): boolean =>
 
 function walletAddress(bytes?: Uint8Array): string {
   if (!bytes || !isWalletAddressBytes(bytes)) throw new Error("Expected a canonical Kalvora wallet address");
-  return bs58.encode(bytes);
+  return encodeBase58Fast(bytes);
 }
 
 function assertBasePublicKeyEnvelope(key?: PublicKey): Uint8Array {
@@ -102,7 +102,7 @@ function authorizer(key?: PublicKey): string {
   if (key!.multisigSignatures.length) {
     throw new Error("Expected a single 0x04 registered wallet authorizer");
   }
-  return bs58.encode(raw);
+  return encodeBase58Fast(raw);
 }
 
 function rejectUnknownFields(value: unknown): void {
@@ -148,7 +148,7 @@ function reviewPolicyInput(policy: MultisigPolicyInput) {
     .sort((a, b) => a.tierId - b.tierId)
     .map((tier) => ({
       tierId: tier.tierId,
-      members: [...tier.memberAddresses].sort(compareBytesUnsigned).map((addr) => bs58.encode(addr)),
+      members: [...tier.memberAddresses].sort(compareBytesUnsigned).map((addr) => encodeBase58Fast(addr)),
     }));
   const combinations = policy.combinations.map((combo) => ({
     requirements: [...combo.requirements]
@@ -197,7 +197,7 @@ function inspectMultisigSignatures(sigs: readonly MultisigSignature[]) {
     }
     rawAddresses.push(entry.walletAddress);
     summary.push({
-      walletAddress: bs58.encode(entry.walletAddress),
+      walletAddress: encodeBase58Fast(entry.walletAddress),
       signatureAlgorithm: entry.signatureAlgorithm,
       signatureLength: entry.signature.length,
     });
@@ -244,7 +244,7 @@ function reviewDirectBinding(
   if (binding.bindingNonce.length !== 32) {
     throw new Error("DirectKeyBinding requires a 32-byte bindingNonce");
   }
-  const publicKey = bs58.encode(entry.rawPublicKey);
+  const publicKey = encodeBase58Fast(entry.rawPublicKey);
   if (binding.ownershipSignature.length === 0) {
     if (!allowPendingDirectBindings) {
       throw new Error("DirectKeyBinding requires a valid ownershipSignature");
@@ -322,7 +322,7 @@ function inspect(
   amountParts(base.feeAmount);
   if (base.interfaceFee !== undefined) amountParts(base.interfaceFee);
   const rawOwnerAddress = assertBasePublicKeyEnvelope(base.publicKey);
-  const owner = bs58.encode(rawOwnerAddress);
+  const owner = encodeBase58Fast(rawOwnerAddress);
   const terms = {
     chainId: bytesToHex(base.chainId),
     owner,
@@ -380,7 +380,7 @@ function inspect(
       merkleRoot: bytesToHex(multiPqc.merkleRoot),
       initialKey: {
         algorithm: initialKey.algorithm,
-        publicKey: bs58.encode(initialKey.rawPublicKey),
+        publicKey: encodeBase58Fast(initialKey.rawPublicKey),
         leafSalt: bytesToHex(multiPqc.leafSalt),
         leafIndex: multiPqc.leafIndex,
       },
@@ -444,7 +444,7 @@ function inspect(
       ...terms,
       key: {
         algorithm: key.algorithm,
-        publicKey: bs58.encode(key.rawPublicKey),
+        publicKey: encodeBase58Fast(key.rawPublicKey),
         leafSalt: bytesToHex(tx.leafSalt),
         leafIndex: tx.leafIndex,
       },
@@ -552,7 +552,7 @@ function inspect(
         throw new Error("Expected a valid owner signature before sponsoring UpdateWalletKeysTXN");
       }
       if (role.ownerPublicKey !== undefined) {
-        const ownerRawPk = bs58.decode(role.ownerPublicKey);
+        const ownerRawPk = decodeBase58Fast(role.ownerPublicKey);
         if (!isCanonicalPqcPublicKey(ownerAlgo, ownerRawPk) ||
             !verifyPqcSignature(ownerAlgo, ownerRawPk, ownerBytes, base.signature)) {
           throw new Error("Owner signature failed verification for sponsored UpdateWalletKeysTXN");
@@ -893,7 +893,7 @@ function assertSignerMatchesReviewedIntent(
         k.leafIndex !== signerKey.leafIndex ||
         !verifyWalletMerkleProof({
           algorithm,
-          rawPublicKey: bs58.decode(k.publicKey),
+          rawPublicKey: decodeBase58Fast(k.publicKey),
           leafSalt: hexToBytes(k.leafSalt),
           leafIndex: k.leafIndex,
           merkleProof: result.review.merkleProof.map(hexToBytes),
@@ -1017,7 +1017,7 @@ export function validatedPqcMultisigBytes(
     throw new Error("Transaction differs from the reviewed 0x05 multisig intent");
   }
   const policy = "policy" in result ? result.policy : undefined;
-  if (policy && !policy.tiers.some((tier) => tier.memberAddresses.some((addr) => bs58.encode(addr) === descriptor.address))) {
+  if (policy && !policy.tiers.some((tier) => tier.memberAddresses.some((addr) => encodeBase58Fast(addr) === descriptor.address))) {
     throw new Error("Multi-PQC wallet is not a member of the reviewed multisig policy");
   }
   return result.bytes;
@@ -1062,7 +1062,7 @@ export function pqcDraftProof(
   const directBindings = proof instanceof Uint8Array ? undefined : proof.directBindings;
   const bytes = validatedPqcTransactionBytes(intent, signer, algorithm, directBindings);
   const key = signer.keys.find((entry) => entry.algorithm === algorithm);
-  if (!key || !verifyPqcSignature(algorithm, bs58.decode(key.publicKey), bytes, signature)) {
+  if (!key || !verifyPqcSignature(algorithm, decodeBase58Fast(key.publicKey), bytes, signature)) {
     throw new Error("Invalid Multi-PQC signature proof");
   }
   return {
@@ -1085,13 +1085,13 @@ export function pqcMultisigDraftProof(
     throw new Error("pqcMultisigDraftProof requires a 0x05 multisig intent");
   }
   const descriptor = parsePqcWalletDescriptor(signer);
-  decodePqcAddress(bs58.encode(contribution.walletAddress), descriptor.walletHash);
-  if (bs58.encode(contribution.walletAddress) !== descriptor.address) {
+  decodePqcAddress(encodeBase58Fast(contribution.walletAddress), descriptor.walletHash);
+  if (encodeBase58Fast(contribution.walletAddress) !== descriptor.address) {
     throw new Error("Multisig contribution walletAddress does not match signer descriptor");
   }
   const bytes = validatedPqcMultisigBytes(intent, descriptor, contribution.signatureAlgorithm);
   const key = descriptor.keys.find((entry) => entry.algorithm === contribution.signatureAlgorithm);
-  if (!key || !verifyPqcSignature(contribution.signatureAlgorithm, bs58.decode(key.publicKey), bytes, contribution.signature)) {
+  if (!key || !verifyPqcSignature(contribution.signatureAlgorithm, decodeBase58Fast(key.publicKey), bytes, contribution.signature)) {
     throw new Error("Invalid Multi-PQC multisig signature contribution");
   }
   const authorizerAddress = intent.role.kind === "multisig-pay"

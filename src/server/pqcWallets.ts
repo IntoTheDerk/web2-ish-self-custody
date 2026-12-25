@@ -1,5 +1,5 @@
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-import bs58 from "bs58";
+import { decodeBase58Fast, encodeBase58Fast } from "../chains/base58.js";
 import {
   parsePqcVault,
   parsePqcWalletDescriptor,
@@ -133,10 +133,10 @@ export function pqcWalletOperations(
       try {
         const tree = sdk.buildWalletMerkleTree(d.keys.map((entry) => ({
           algorithm: entry.algorithm,
-          rawPublicKey: bs58.decode(entry.publicKey),
+          rawPublicKey: decodeBase58Fast(entry.publicKey),
           leafSalt: hexToBytes(entry.leafSalt),
         })));
-        const derivedAddress = bs58.encode(sdk.deriveMerkleWalletAddress(tree.root, d.walletHash));
+        const derivedAddress = encodeBase58Fast(sdk.deriveMerkleWalletAddress(tree.root, d.walletHash));
         treeMatches = bytesToHex(tree.root) === d.merkleRoot &&
           derivedAddress === d.address &&
           tree.leaves.length === d.keys.length &&
@@ -146,7 +146,7 @@ export function pqcWalletOperations(
               leaf.algorithm === expectedLeaf.algorithm &&
               leaf.leafIndex === expectedLeaf.leafIndex &&
               bytesToHex(leaf.leafSalt) === expectedLeaf.leafSalt &&
-              bs58.encode(leaf.rawPublicKey) === expectedLeaf.publicKey;
+              encodeBase58Fast(leaf.rawPublicKey) === expectedLeaf.publicKey;
           });
       } catch { /* Invalid key, root, or hash cannot name a registered Multi-PQC wallet. */ }
       if (!treeMatches) {
@@ -159,7 +159,7 @@ export function pqcWalletOperations(
           !/^[0-9a-f]+$/u.test(input.pqcSignature) ||
           !sdk.verifyPqcSignature(
             challenge.enrollmentAlgorithm,
-            bs58.decode(enrollmentKey.publicKey),
+            decodeBase58Fast(enrollmentKey.publicKey),
             message,
             hexToBytes(input.pqcSignature),
           )) {
