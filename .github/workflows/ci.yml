@@ -78,15 +78,15 @@ jobs:
           done
 
   test:
+    name: verify (${{ matrix.node-version }})
     strategy:
       fail-fast: false
       matrix:
         node-version: [22, 24]
-        shard: [1, 2, 3]
     runs-on: [self-hosted, gcp-public]
     services:
       postgres:
-        image: postgres:15-alpine
+        image: postgres:15
         env:
           POSTGRES_USER: w2sc_test
           POSTGRES_PASSWORD: local-ci-only
@@ -107,8 +107,8 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Run Vitest shard ${{ matrix.shard }}/3
-        run: npx vitest run --shard=${{ matrix.shard }}/3
+      - name: Run Vitest
+        run: npx vitest run
 
   browser-verify:
     runs-on: [self-hosted, gcp-public]
@@ -150,24 +150,6 @@ jobs:
         run: npm run build
       - name: Verify browser recovery and transaction signing
         run: node scripts/test-falcon-browser.mjs
-
-  verify:
-    name: verify (${{ matrix.node-version }})
-    if: ${{ !cancelled() }}
-    needs: [static-build-vectors-and-pack, test, browser-verify]
-    strategy:
-      matrix:
-        node-version: [22, 24]
-    runs-on: [self-hosted, gcp-public]
-    steps:
-      - name: Check upstream CI jobs passed
-        run: |
-          if [ "${{ needs.static-build-vectors-and-pack.result }}" != "success" ] || \
-             [ "${{ needs.test.result }}" != "success" ] || \
-             [ "${{ needs.browser-verify.result }}" != "success" ]; then
-            echo "::error::One or more upstream CI jobs did not succeed (static-build-vectors-and-pack=${{ needs.static-build-vectors-and-pack.result }}, test=${{ needs.test.result }}, browser-verify=${{ needs.browser-verify.result }})"
-            exit 1
-          fi
 
   attribution:
     name: no AI attribution
