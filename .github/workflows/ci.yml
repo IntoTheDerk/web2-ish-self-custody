@@ -5,12 +5,82 @@ on:
     branches: ["main", "dev"]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
-  verify:
+  static-build-vectors-and-pack:
+    runs-on: [self-hosted, gcp-public]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements-vector-verifier-ci.txt
+      - run: >-
+          python -m pip install
+          --disable-pip-version-check
+          --only-binary=:all:
+          --require-hashes
+          -r scripts/requirements-vector-verifier-ci.txt
+      - run: npm ci --ignore-scripts
+      - name: Run typecheck, Python vectors, and build in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          log_dir=$(mktemp -d)
+          trap 'rm -rf "$log_dir"' EXIT
+
+          npm run typecheck >"$log_dir/typecheck.log" 2>&1 &
+          pid_typecheck=$!
+
+          npm run verify:vectors:python >"$log_dir/vectors.log" 2>&1 &
+          pid_vectors=$!
+
+          npm run build >"$log_dir/build.log" 2>&1 &
+          pid_build=$!
+
+          failed=0
+          for entry in "typecheck:$pid_typecheck" "vectors:$pid_vectors" "build:$pid_build"; do
+            name="${entry%%:*}"
+            pid="${entry##*:}"
+            if wait "$pid"; then
+              echo "=== $name (passed) ==="
+              cat "$log_dir/$name.log"
+            else
+              echo "::error::$name failed"
+              echo "=== $name (FAILED) ==="
+              cat "$log_dir/$name.log"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Install the packed package with each supported Kalvora peer
+        shell: bash
+        run: |
+          artifact="$RUNNER_TEMP/$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
+          for sdk in none 0.0.3-alpha.0; do
+            consumer=$(mktemp -d)
+            args=("$artifact")
+            if [[ "$sdk" != none ]]; then args+=("kalvora.js@$sdk"); fi
+            npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund "${args[@]}"
+            cp scripts/test-installed-package.mjs "$consumer/"
+            node "$consumer/test-installed-package.mjs" "$sdk"
+          done
+
+  test:
+    name: verify (${{ matrix.node-version }})
     strategy:
+      fail-fast: false
       matrix:
         node-version: [22, 24]
     runs-on: [self-hosted, gcp-public]
@@ -25,9 +95,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U w2sc_test"
-          --health-interval 10s
+          --health-interval 5s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 10
     env:
       W2SC_TEST_DATABASE_URL: postgresql://w2sc_test:local-ci-only@localhost:5432/w2sc_test
     steps:
@@ -36,36 +106,50 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - run: npm ci --ignore-scripts
+      - name: Run Vitest
+        run: npx vitest run
+
+  browser-verify:
+    runs-on: [self-hosted, gcp-public]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          python-version: "3.12"
-      - run: >-
-          python -m pip install
-          --disable-pip-version-check
-          --only-binary=:all:
-          --require-hashes
-          -r scripts/requirements-vector-verifier-ci.txt
-      - run: npm ci
-      - run: npm run verify
-      - name: Install the pinned Chromium for browser verification
-        if: matrix.node-version == 24
-        run: node node_modules/playwright-core/cli.js install --with-deps chromium
-      - name: Verify browser recovery and transaction signing
-        if: matrix.node-version == 24
-        run: node scripts/test-falcon-browser.mjs
-      - name: Install the packed package with each supported Kalvora peer
-        if: matrix.node-version == 24
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Resolve pinned Playwright version
+        id: pw
+        run: echo "version=$(node -p 'require("./package-lock.json").packages["node_modules/playwright-core"].version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium shell
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw.outputs.version }}
+      - name: Install Chromium shell on cache miss
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: node node_modules/playwright-core/cli.js install --only-shell chromium
+      - name: Ensure Chromium system dependencies
         shell: bash
         run: |
-          artifact="$RUNNER_TEMP/$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
-          for sdk in none 0.0.3-alpha.0; do
-            consumer=$(mktemp -d)
-            args=("$artifact")
-            if [[ "$sdk" != none ]]; then args+=("kalvora.js@$sdk"); fi
-            npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund "${args[@]}"
-            cp scripts/test-installed-package.mjs "$consumer/"
-            node "$consumer/test-installed-package.mjs" "$sdk"
-          done
+          set -euo pipefail
+          shell_bin=$(find "$HOME/.cache/ms-playwright" -path '*/chrome-headless-shell-linux*/chrome-headless-shell' 2>/dev/null | head -n 1 || true)
+          if [ -z "$shell_bin" ]; then
+            echo "Cached chrome-headless-shell binary not found; installing..."
+            node node_modules/playwright-core/cli.js install --only-shell chromium
+            shell_bin=$(find "$HOME/.cache/ms-playwright" -path '*/chrome-headless-shell-linux*/chrome-headless-shell' | head -n 1)
+          fi
+          if [ -z "$shell_bin" ] || ldd "$shell_bin" | grep -q 'not found'; then
+            node node_modules/playwright-core/cli.js install-deps chromium
+          else
+            echo "All shared libraries present for $shell_bin"
+          fi
+      - name: Build package
+        run: npm run build
+      - name: Verify browser recovery and transaction signing
+        run: node scripts/test-falcon-browser.mjs
 
   attribution:
     name: no AI attribution
