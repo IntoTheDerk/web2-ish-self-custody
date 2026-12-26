@@ -83,7 +83,7 @@ jobs:
       fail-fast: false
       matrix:
         node-version: [22, 24]
-    runs-on: [self-hosted, gcp-public]
+    runs-on: [self-hosted, gcp-public, gcp-medium]
     services:
       postgres:
         image: postgres:15
