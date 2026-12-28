@@ -5,6 +5,14 @@ published to npm, and consumers pin a reviewed commit SHA (see the
 [README](README.md#install)). Entries are drawn from the annotated tag messages
 and the commit history.
 
+## v0.22.1-alpha.0 — 2026-12-28 (alpha pre-release)
+
+- **Peer dependency.** Updated optional peer and devDependency `kalvora.js`
+  from `0.0.3-alpha.0` to `0.0.3-alpha.1` (adding Package-1 `dc8` F21
+  `GovernanceProposal.proposer_item` support in `kalvora.js`), along with
+  the CI packed-peer matrix, `README.md`, and `docs/INTEGRATION.md`. No
+  protocol, derivation, or custody vault format changes.
+
 ## v0.22.0-alpha.0 — 2026-12-20 (alpha pre-release)
 
 - **Multi-PQC indexed wallets (`0x04 KAL_WALLET_V2`).** Added the
