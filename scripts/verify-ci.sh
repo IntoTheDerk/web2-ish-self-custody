@@ -33,12 +33,12 @@
 #   * The real-PostgreSQL server suites. vitest skips them unless
 #     W2SC_TEST_DATABASE_URL is set. CI supplies it using a PostgreSQL 15
 #     service for both Node versions. Pass --pg with that variable exported
-#     to run an explicit local integration gate.
+#     to run test/server once in a separate gate.
 #
 # Usage:
 #   scripts/verify-ci.sh          # every gate that can run locally
 #   scripts/verify-ci.sh --pip    # also run CI's exact hash-pinned pip install
-#   scripts/verify-ci.sh --pg     # also run the PostgreSQL integration suites
+#   scripts/verify-ci.sh --pg     # require PostgreSQL and report server tests separately
 #
 # Each gate prints PASS/FAIL; the exit code is the number of failed gates.
 
@@ -207,7 +207,12 @@ check_vector_verifiers_wired() {
 
 run "historical vector verifiers are wired" check_vector_verifiers_wired
 run "typecheck"   npm run --silent typecheck
-run "unit tests"  npm test
+if [ "$want_pg" = true ]; then
+  # The PostgreSQL gate below runs the entire server directory.
+  run "unit tests" npm test -- --exclude 'test/server/**'
+else
+  run "unit tests" npm test
+fi
 if python3 -c 'import cryptography' >/dev/null 2>&1; then
   # Both scripts: the external-salt derivation vectors and the account-change vector.
   run "python vectors" npm run --silent verify:vectors:python
